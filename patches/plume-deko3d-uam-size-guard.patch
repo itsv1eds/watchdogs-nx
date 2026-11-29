@@ -1,0 +1,32 @@
+diff --git a/app/thirdparty/plume/plume_deko3d.cpp b/app/thirdparty/plume/plume_deko3d.cpp
+index fcb66302..8fcc7a60 100644
+--- a/app/thirdparty/plume/plume_deko3d.cpp
++++ b/app/thirdparty/plume/plume_deko3d.cpp
+@@ -1910,12 +1910,21 @@ namespace plume {
+                          uint32_t(job->stage), src.size(), body + (src.size() - rest), base, defines.c_str());
+                 }
+             }
+-            // port 56 (mk9-nx, fastFirstCompile): one pass for a compile a drawing thread waits for.
+-            const bool fast = !job->async && job->drawWaits && g_deko3dOptions.fastFirstCompile;
+-            uam::Result r = fast ? uam::compileFast(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str())
+-                                 : uam::compile(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str());
+-            if (fast)
+-                g_deko3dStats.fastCompiles++;
++            // Guard against Switch OOM (std::bad_alloc): shaders >256 KiB GLSL can require >1.5 GiB in uam.
++            uam::Result r;
++            if (job->source->size() > 262144) {
++                logf("uam: skipped oversized run-time compile (%zu bytes > 256 KiB; precompile on host)",
++                     job->source->size());
++                r.ok = false;
++                r.log = "skipped oversized GLSL (>256 KiB) to prevent Switch OOM";
++            } else {
++                // port 56 (mk9-nx, fastFirstCompile): one pass for a compile a drawing thread waits for.
++                const bool fast = !job->async && job->drawWaits && g_deko3dOptions.fastFirstCompile;
++                r = fast ? uam::compileFast(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str())
++                         : uam::compile(stages[std::min<uint32_t>(job->stage, 5)], job->source->c_str());
++                if (fast)
++                    g_deko3dStats.fastCompiles++;
++            }
+             g_deko3dStats.shaderCompileNs += armTicksToNs(armGetSystemTick()) - t0;
+             g_deko3dStats.shaderCompiles++;
+             if (job->async) {
