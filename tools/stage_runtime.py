@@ -20,6 +20,8 @@ def clone(source, destination):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--assets-only', action='store_true')
+    parser.add_argument('--capture-interval', type=int, default=20)
+    parser.add_argument('--capture-max', type=int, default=30)
     args = parser.parse_args()
     destination = ROOT / 'out/emulator/profile/sdcard/switch/watchdogs-nx'
     assets = ROOT / 'out/game_base'
@@ -36,7 +38,7 @@ def main():
     clone(package, destination / package.name)
     shutil.copy2(ROOT / 'app/watchdogs.toml', destination / 'watchdogs.toml')
     with (destination / 'watchdogs.toml').open('a') as stream:
-        stream.write('\nnfsmw_captura_cada_s = 20\nnfsmw_captura_max = 30\n')
+        stream.write(f'\nnfsmw_captura_cada_s = {args.capture_interval}\nnfsmw_captura_max = {args.capture_max}\n')
     if not args.assets_only:
         nro = ROOT / 'out/switch/watchdogs.nro'
         with nro.open('rb') as stream:

@@ -29,6 +29,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--wait-pid', type=int)
     parser.add_argument('--emulator', type=Path)
+    parser.add_argument('--seconds', type=int, default=120)
+    parser.add_argument('--capture-interval', type=int, default=20)
+    parser.add_argument('--capture-max', type=int, default=30)
     args = parser.parse_args()
     if args.wait_pid:
         command = process_command(args.wait_pid)
@@ -40,10 +43,12 @@ def main():
                 time.sleep(5)
     run(['cmake', '--build', 'out/switch', '--target', 'watchdogs', '-j2'],
         'build-watchdogs-followup.log')
-    run([sys.executable, 'tools/stage_runtime.py'], 'stage-complete.log')
+    run([sys.executable, 'tools/stage_runtime.py',
+         '--capture-interval', str(args.capture_interval), '--capture-max', str(args.capture_max)],
+        'stage-complete.log')
     command = [sys.executable, 'tools/run_stable_emulator.py',
                str(ROOT / 'out/emulator/profile/sdcard/switch/watchdogs-nx/watchdogs.nro'),
-               '--seconds', '120']
+               '--seconds', str(args.seconds)]
     if args.emulator:
         command.extend(['--emulator', str(args.emulator.resolve())])
     run(command, 'watchdogs-first-run.log')

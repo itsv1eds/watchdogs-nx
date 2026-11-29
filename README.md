@@ -31,16 +31,30 @@ The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pi
 | Area | Verified state |
 | --- | --- |
 | PowerPC code generation | Completed; 455 generated C++ translation units |
-| Graphics integration | Renderer library compiled; 290 hooks registered |
+| Graphics integration | Renderer library compiled; 289 hooks registered |
 | Game shaders | 13,964 containers converted to deko3d SPIR-V and GLSL; external package built |
 | Default shader compilation | 32 representative shaders compiled to DKSH with uam |
 | Stable emulator memory test | Passed in ordinary Ryujinx 1.3.3 using an isolated profile |
-| Complete game executable | NRO built; first stable-emulator run reaches guest startup, then aborts |
+| Complete game executable | NRO built; intro, Russian startup notice and title screen captured in patched stable Ryujinx 1.3.3 |
 | Title screen, gameplay, audio and saves | Not verified |
 | Physical Switch testing | Not performed |
 | Title Update 4 and DLC | Not integrated |
 
 A successful compiler check, memory probe or shader conversion is recorded separately from a successful game run. [Detailed status and limitations](docs/status.md).
+
+## Verified startup output
+
+Native captures from the current NRO, losslessly compressed for this page. The title screen is visually verified; input-driven menu progression and gameplay are not yet verified. Testing currently uses the documented clip-distance fix on top of stable Ryujinx 1.3.3.
+
+![Watch Dogs title screen rendered by the port](docs/screenshots/title-screen.png)
+
+<details>
+<summary>Earlier startup captures</summary>
+
+![Ubisoft intro rendered by the port](docs/screenshots/first-boot-ubisoft.png)
+![Russian startup notice rendered by the port](docs/screenshots/first-boot-notice-ru.png)
+
+</details>
 
 ## Supported input
 

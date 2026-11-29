@@ -5,6 +5,8 @@ from pathlib import Path
 import re
 import shutil
 
+from renderer_scanout import adapt_scanout
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'vendor/rehatched-base/app/src/renut_engine/gpu'
 DEST = ROOT / 'out/runtime/src/renut_engine/gpu'
@@ -83,6 +85,7 @@ def main():
     hooks = {h['reference'][2:]: h for h in mapping['hooks']}
     enabled = []
     disabled = []
+    retired = []
     relocated = []
     for source in SOURCE.rglob('*'):
         if not source.is_file():
@@ -150,6 +153,21 @@ def main():
                          '  __imp__sub_' + address + '(ctx, base);\n'
                          '  RegisterGuestShader(shader, physical, true);\n}\n')
                 enabled.append('XGRegisterPixelShader_observer')
+        if relative in (Path('d3d/hooks/device.cpp'), Path('d3d/hooks/draw.cpp')):
+            image = (ROOT / 'out/game_base_image.bin').read_bytes()
+            for entry in (layout['presentation']['swap'], layout['presentation']['disabled_hook']):
+                offset = int(entry['address'], 16) - 0x82000000
+                code = image[offset:offset + entry['code_size']]
+                if hashlib.sha256(code).hexdigest() != entry['code_sha256']:
+                    raise ValueError('Presentation code changed: ' + entry['address'])
+        if relative == Path('d3d/hooks/draw.cpp'):
+            entry = layout['presentation']['disabled_hook']
+            old = 'BANJO_RENUT_HOOK(sub_' + entry['address'][2:] + ', ' + entry['handler'] + ');'
+            if text.count(old) != 1:
+                raise ValueError('Inherited presentation hook not found')
+            text = text.replace(old, old.replace('BANJO_RENUT_HOOK', 'BANJO_RENUT_UNHOOKED_HOOK'))
+            enabled.remove(entry['handler'])
+            retired.append(entry['handler'])
         if relative == Path('d3d/hooks/device.cpp'):
             entries = layout['command_buffers']
             image = (ROOT / 'out/game_base_image.bin').read_bytes()
@@ -187,13 +205,40 @@ def main():
                      '  }\n'
                      '  D3DDevice_RunCommandBuffer_hook(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);\n'
                      '}\n')
+            signature = 'void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {'
+            copy = ('\n  std::array<u32, 6> scanout_fetch{};\n'
+                    '  const auto* front = GuestPtr<const d3d::BaseTexture>(front_buffer);\n'
+                    '  if (front) {\n'
+                    '    const TextureFetch fetch = TextureFetch::FromHeader(front->Format);\n'
+                    '    for (u32 i = 0; i < 6; ++i) scanout_fetch[i] = fetch.dword[i];\n'
+                    '    if (auto* device = GuestPtr<u8>(device_va))\n'
+                    '      std::memmove(device + ' + str(layout['presentation']['cached_header_offset']) +
+                    ', front, sizeof(d3d::BaseTexture));\n'
+                    '  }\n')
+            if text.count(signature) != 1:
+                raise ValueError('Swap body not found')
+            text = text.replace(signature, signature + copy)
+            text = text.replace('render_thread::QueueFrame([front_buffer, swap_ordinal] {',
+                                'render_thread::QueueFrame([front_buffer, swap_ordinal, scanout_fetch] {')
+            lookup = '      image = FrontBufferImageLocked(front_buffer);'
+            trace = ('\n      static u32 scanout_logged = 0;\n'
+                     '      if (scanout_logged++ < 8)\n'
+                     '        RGPU_INFO("[watchdogs scanout] header {:08X}, image {} {}x{}, fetch '
+                     '{:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", front_buffer, '
+                     'image.texture != nullptr, image.width, image.height, scanout_fetch[0], scanout_fetch[1], '
+                     'scanout_fetch[2], scanout_fetch[3], scanout_fetch[4], scanout_fetch[5]);\n')
+            if text.count(lookup) != 1:
+                raise ValueError('Scanout lookup not found')
+            text = text.replace(lookup, lookup + trace)
             enabled.extend(['WatchDogs_BeginCommandBuffer_observer',
                             'WatchDogs_EndCommandBuffer_observer',
                             'WatchDogs_RunCommandBuffer_replay'])
+        text = adapt_scanout(text, relative)
         if not path.exists() or path.read_text() != text:
             path.write_text(text)
     report = {'enabled_count': len(enabled), 'unresolved_handlers_not_registered': disabled,
-              'relocated_globals': relocated, 'runtime_verified': False}
+              'relocated_globals': relocated, 'retired_inherited_handlers': retired,
+              'device_offsets': layout.get('device_offsets', {}), 'runtime_verified': False}
     (ROOT / 'out/runtime/renderer-preparation.json').write_text(json.dumps(report, indent=2) + '\n')
     prepare_keys()
     print('Prepared Watch Dogs renderer:', len(enabled), 'hooks;', len(relocated), 'global relocations')

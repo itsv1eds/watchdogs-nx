@@ -55,5 +55,19 @@
       "code_size": 128,
       "code_sha256": "fbc23c02f970957c6015e0e6264ede84b13f3335766b34721643a5ffa5f9c735"
     }
+  },
+  "presentation": {
+    "cached_header_offset": 15248,
+    "disabled_hook": {
+      "handler": "D3DDevice_Present_hook",
+      "address": "0x824D66C8",
+      "code_size": 256,
+      "code_sha256": "6c265511b2956ba3a45107555a76c76a3ca24dbbb234902db1961bba6ee23781"
+    },
+    "swap": {
+      "address": "0x824130F8",
+      "code_size": 384,
+      "code_sha256": "5ed440820b9c82b6ffaa700f0fb227c3b64522a48ad148dd511fa3e22f93de7e"
+    }
   }
 }

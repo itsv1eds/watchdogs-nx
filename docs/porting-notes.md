@@ -86,3 +86,11 @@ The memory fault in `sub_824D4988` was in the original RunCommandBuffer indirect
 Original Begin (`0x82402D50`) and End (`0x8240C510`) are retained behind observers, preserving Begin's seven-argument ABI including persist tags. Deferred vertices are flushed at the boundaries, and successful Begin starts native recording. Both current-buffer constants use the instruction-verified device offset `0x3660`, replacing the inherited `0x3668`.
 
 The matched function `0x8240B8A0` takes `(device, dword_count, alignment)`. Its inherited handler incorrectly treated the third argument as a size pointer. It now uses the matching inline-data allocator. Preparation verifies the original function fingerprints before applying these adaptations. The resulting NRO ran for 120 seconds without the earlier invalid-memory or host-shader exception; presentation remains unverified.
+
+## Presentation and first verified images
+
+The inherited Present mapping at `0x824D66C8` was a wait/thread wrapper and is now left as original guest code. The actual automatic Present at `0x824BD538` retains its original code and reaches the adapted Resolve/Swap path. Swap `0x824130F8` preserves the original 52-byte header copy to device `+15248`.
+
+Swap snapshots and normalizes the texture fetch on the guest thread, before temporary headers can expire. On the render thread, a compatible exact entry or GPU-written resolve alias is selected by storage, format, dimensions and texture kind. Requested swizzle views are preserved, including hand-over images. A saved fetch is revalidated for stalled-frame lookup; no raw temporary guest pointer is retained for that lookup. The existing alias resolver is reused rather than substituting an unrelated last render target.
+
+The resulting NRO produced native captures of the Ubisoft intro and Russian startup notice at 1280×720. The repository images are losslessly compressed copies, checked against the original decompressed PNG payload. Gameplay remains unverified. Fast diagnosis can use `finish_and_probe.py --seconds 40 --capture-interval 5 --capture-max 3`; longer checks remain necessary after a functional change.

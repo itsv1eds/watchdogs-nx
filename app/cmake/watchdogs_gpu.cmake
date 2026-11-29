@@ -8,6 +8,7 @@ function(watchdogs_setup_gpu)
     set(PYTHON_EXECUTABLE "${Python3_EXECUTABLE}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${WATCHDOGS_ROOT}/tools/prepare_renderer.py"
+        "${WATCHDOGS_ROOT}/tools/renderer_scanout.py"
         "${WATCHDOGS_ROOT}/app/watchdogs_d3d_map.json"
         "${WATCHDOGS_ROOT}/app/watchdogs_gpu_layout.json"
         "${WATCHDOGS_ROOT}/app/watchdogs_runtime_keys.json")
