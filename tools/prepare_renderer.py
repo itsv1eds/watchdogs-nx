@@ -101,6 +101,10 @@ def main():
                 text, count = re.subn(pattern, lambda m: m.group(1) + address, text)
                 if count:
                     relocated.append({'file': str(relative), 'name': name, 'address': address})
+        if relative.parts[0] == 'd3d':
+            for name, offset in layout.get('device_offsets', {}).items():
+                pattern = r'(constexpr u32 ' + re.escape(name) + r'\s*=\s*)(?:0x[0-9A-Fa-f]+|[0-9]+)'
+                text = re.sub(pattern, lambda m: m.group(1) + offset, text)
         if relative.parts[:2] == ('d3d', 'hooks'):
             for reference, entry in layout['imports'].items():
                 old = '__imp__sub_' + reference
@@ -146,6 +150,46 @@ def main():
                          '  __imp__sub_' + address + '(ctx, base);\n'
                          '  RegisterGuestShader(shader, physical, true);\n}\n')
                 enabled.append('XGRegisterPixelShader_observer')
+        if relative == Path('d3d/hooks/device.cpp'):
+            entries = layout['command_buffers']
+            image = (ROOT / 'out/game_base_image.bin').read_bytes()
+            for name, entry in entries.items():
+                offset = int(entry['address'], 16) - 0x82000000
+                code = image[offset:offset + entry['code_size']]
+                if hashlib.sha256(code).hexdigest() != entry['code_sha256']:
+                    raise ValueError('Command buffer code changed: ' + name)
+            allocator = entries['inline_allocator']['address'][2:]
+            old = 'BANJO_RENUT_HOOK(sub_' + allocator + ', RingBufferDeviceAllocate_hook);'
+            new = 'BANJO_RENUT_HOOK(sub_' + allocator + ', AllocateInlineData_hook);'
+            if text.count(old) != 1:
+                raise ValueError('Inline allocator hook not found')
+            text = text.replace(old, new)
+            enabled[enabled.index('RingBufferDeviceAllocate_hook')] = 'AllocateInlineData_hook'
+            begin = entries['begin']['address'][2:]
+            end = entries['end']['address'][2:]
+            run = entries['run']['address'][2:]
+            text += ('\nBANJO_RENUT_HOOK_RAW(sub_' + begin + ') {\n'
+                     '  const u32 device = ctx.r3.u32, buffer = ctx.r4.u32;\n'
+                     '  FlushDeferredVertices(device);\n'
+                     '  __imp__sub_' + begin + '(ctx, base);\n'
+                     '  if (buffer && !(ctx.r3.u32 & 0x80000000u))\n'
+                     '    BeginRecording(device, buffer);\n'
+                     '}\n'
+                     '\nBANJO_RENUT_HOOK_RAW(sub_' + end + ') {\n'
+                     '  FlushDeferredVertices(ctx.r3.u32);\n'
+                     '  __imp__sub_' + end + '(ctx, base);\n'
+                     '}\n'
+                     '\nBANJO_RENUT_HOOK_RAW(sub_' + run + ') {\n'
+                     '  const auto* resource = GuestPtr<const be_u32>(ctx.r4.u32);\n'
+                     '  if (!resource || (u32(resource[0]) & 15u) != 9u) {\n'
+                     '    __imp__sub_' + run + '(ctx, base);\n'
+                     '    return;\n'
+                     '  }\n'
+                     '  D3DDevice_RunCommandBuffer_hook(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);\n'
+                     '}\n')
+            enabled.extend(['WatchDogs_BeginCommandBuffer_observer',
+                            'WatchDogs_EndCommandBuffer_observer',
+                            'WatchDogs_RunCommandBuffer_replay'])
         if not path.exists() or path.read_text() != text:
             path.write_text(text)
     report = {'enabled_count': len(enabled), 'unresolved_handlers_not_registered': disabled,

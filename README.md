@@ -31,7 +31,7 @@ The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pi
 | Area | Verified state |
 | --- | --- |
 | PowerPC code generation | Completed; 455 generated C++ translation units |
-| Graphics integration | Renderer library compiled; 287 hooks registered |
+| Graphics integration | Renderer library compiled; 290 hooks registered |
 | Game shaders | 13,964 containers converted to deko3d SPIR-V and GLSL; external package built |
 | Default shader compilation | 32 representative shaders compiled to DKSH with uam |
 | Stable emulator memory test | Passed in ordinary Ryujinx 1.3.3 using an isolated profile |

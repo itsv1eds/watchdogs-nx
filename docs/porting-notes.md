@@ -78,3 +78,11 @@ The optional [stable-source patch](../patches/ryujinx-1.3.3-clip-distance.patch)
 The test runner accepts an explicit `--emulator /path/to/Ryujinx`, records its path and SHA-256, distinguishes host shader exceptions from guest breaks and checks whether the guest crash log changed. A timeout before the application loads is rejected.
 
 The isolated host build uses .NET SDK 9.0.321 and keeps the original 1.3.3 binary. The release checkout's update-client NuGet source returned HTTP 404; the same pinned `Ryujinx.UpdateClient` and `Ryujinx.Systems.Update.Common` version `1.0.44` were restored from nuget.org instead. The updater is disabled in the local build. The tested executable SHA-256 is `282779def06a2fff2aa45e5a59bcc9220f1872590ec92b594dd3141cbeca12dd`.
+
+## Command-buffer integration
+
+The memory fault in `sub_824D4988` was in the original RunCommandBuffer indirect-buffer packet writer at `0x824D4E94`. Native recording/replay now replaces ordinary resource-type-9 runs. Other resource types, including type 10, retain the original dispatch path.
+
+Original Begin (`0x82402D50`) and End (`0x8240C510`) are retained behind observers, preserving Begin's seven-argument ABI including persist tags. Deferred vertices are flushed at the boundaries, and successful Begin starts native recording. Both current-buffer constants use the instruction-verified device offset `0x3660`, replacing the inherited `0x3668`.
+
+The matched function `0x8240B8A0` takes `(device, dword_count, alignment)`. Its inherited handler incorrectly treated the third argument as a size pointer. It now uses the matching inline-data allocator. Preparation verifies the original function fingerprints before applying these adaptations. The resulting NRO ran for 120 seconds without the earlier invalid-memory or host-shader exception; presentation remains unverified.

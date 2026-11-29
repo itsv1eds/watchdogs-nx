@@ -29,5 +29,31 @@
       "code_sha256": "e2d7bd866ed7f3e307cff714b83a60dec9cf2cff62512469e5bc2db0305ddea9",
       "name": "GuestGetCurrentThreadId"
     }
+  },
+  "device_offsets": {
+    "CommandBuffer": "0x3660",
+    "kDeviceOffsetCommandBuffer": "0x3660"
+  },
+  "command_buffers": {
+    "begin": {
+      "address": "0x82402D50",
+      "code_size": 256,
+      "code_sha256": "f67714050b1f0ac3770a1b2309947c20ac64aab7aa8c9500f4384f7cfbbea297"
+    },
+    "end": {
+      "address": "0x8240C510",
+      "code_size": 128,
+      "code_sha256": "cb58da7164bd7ebe01b003d8979df2ef0289ded1c0fc783aa69dcb4a9a9ec371"
+    },
+    "run": {
+      "address": "0x824D4988",
+      "code_size": 128,
+      "code_sha256": "8f55b72fc6eb126b30c793f569055e7f58157e7897f1e809f4483490d751eebb"
+    },
+    "inline_allocator": {
+      "address": "0x8240B8A0",
+      "code_size": 128,
+      "code_sha256": "fbc23c02f970957c6015e0e6264ede84b13f3335766b34721643a5ffa5f9c735"
+    }
   }
 }

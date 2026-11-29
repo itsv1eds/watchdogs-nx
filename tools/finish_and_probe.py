@@ -28,6 +28,7 @@ def run(command, log_name):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--wait-pid', type=int)
+    parser.add_argument('--emulator', type=Path)
     args = parser.parse_args()
     if args.wait_pid:
         command = process_command(args.wait_pid)
@@ -40,9 +41,12 @@ def main():
     run(['cmake', '--build', 'out/switch', '--target', 'watchdogs', '-j2'],
         'build-watchdogs-followup.log')
     run([sys.executable, 'tools/stage_runtime.py'], 'stage-complete.log')
-    run([sys.executable, 'tools/run_stable_emulator.py',
-         str(ROOT / 'out/emulator/profile/sdcard/switch/watchdogs-nx/watchdogs.nro'),
-         '--seconds', '120'], 'watchdogs-first-run.log')
+    command = [sys.executable, 'tools/run_stable_emulator.py',
+               str(ROOT / 'out/emulator/profile/sdcard/switch/watchdogs-nx/watchdogs.nro'),
+               '--seconds', '120']
+    if args.emulator:
+        command.extend(['--emulator', str(args.emulator.resolve())])
+    run(command, 'watchdogs-first-run.log')
     print('Build and bounded emulator run finished; gameplay remains unverified', flush=True)
 
 
