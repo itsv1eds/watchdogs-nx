@@ -1,0 +1,33 @@
+diff --git a/src/Ryujinx.Graphics.Gpu/Engine/Threed/ComputeDraw/VtgAsComputeState.cs b/src/Ryujinx.Graphics.Gpu/Engine/Threed/ComputeDraw/VtgAsComputeState.cs
+--- a/src/Ryujinx.Graphics.Gpu/Engine/Threed/ComputeDraw/VtgAsComputeState.cs
++++ b/src/Ryujinx.Graphics.Gpu/Engine/Threed/ComputeDraw/VtgAsComputeState.cs
+@@ -158,6 +158,14 @@ namespace Ryujinx.Graphics.Gpu.Engine.Threed.ComputeDraw
+ 
+                 int bufferIndex = vertexAttrib.UnpackBufferIndex();
+ 
++                if ((uint)bufferIndex >= (uint)Constants.TotalVertexBuffers)
++                {
++                    _vacContext.VertexInfoBufferUpdater.SetVertexStride(index, 0, componentsCount);
++                    _vacContext.VertexInfoBufferUpdater.SetVertexOffset(index, 0, 0);
++                    SetDummyBufferTexture(_vertexAsCompute.Reservations, index, format);
++                    continue;
++                }
++
+                 GpuVa endAddress = vertexBufferEndAddressSpan[bufferIndex];
+                 VertexBufferState vertexBuffer = vertexBufferStateSpan[bufferIndex];
+                 bool instanced = vertexBufferInstancedSpan[bufferIndex];
+@@ -178,6 +186,14 @@ namespace Ryujinx.Graphics.Gpu.Engine.Threed.ComputeDraw
+                 ulong attributeOffset = (ulong)vertexAttrib.UnpackOffset();
+                 int componentSize = format.GetScalarSize();
+ 
++                if (vbSize <= attributeOffset)
++                {
++                    _vacContext.VertexInfoBufferUpdater.SetVertexStride(index, 0, componentsCount);
++                    _vacContext.VertexInfoBufferUpdater.SetVertexOffset(index, 0, 0);
++                    SetDummyBufferTexture(_vertexAsCompute.Reservations, index, format);
++                    continue;
++                }
++
+                 address += attributeOffset;
+ 
+                 ulong misalign = address & ((ulong)_context.Capabilities.TextureBufferOffsetAlignment - 1);
