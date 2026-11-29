@@ -19,3 +19,5 @@
 Port glue and tools in this repository use GPL-3.0 ([LICENSE](LICENSE)). SDK modifications in `patches/rehatched-sdk.patch` follow [the SDK's BSD-3-Clause license](LICENSES/ReXGlue-BSD-3-Clause.txt). Translator modifications in `patches/xenos-deko-only.patch` follow [XenosRecomp's MIT license](LICENSES/XenosRecomp-MIT.txt).
 
 The pinned base's [original third-party notices](LICENSES/rehatched-THIRD-PARTY-NOTICES.md) are included for reference with documentation links resolved to the pinned upstream revision; statements about that port and its authors describe the dependency, not authorship of the new Watch Dogs glue. Dependencies fetched under `vendor/` are excluded from Git and retain their own notices.
+
+The optional `patches/ryujinx-1.3.3-clip-distance.patch` modifies the official Ryujinx 1.3.3 source (`e2143d43bcb6762340d8a01f20e7b5fdf104f02f`) under [its MIT license](LICENSES/Ryujinx-MIT.txt). It adjusts VS-to-compute clip-distance transport; it is a host emulator fix, separate from the Switch port. The stock emulator is preserved. The patched build has not yet passed runtime verification.

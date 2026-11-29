@@ -66,3 +66,13 @@ Ordinary Ryujinx 1.3.3 rejects the current-process pseudo-handle in process-memo
 The source uses FAT3 version 8. The inspector checks archive/table bounds and extracts validated Xenos containers. The resumable shader driver uses one or two workers, records its tool/input fingerprints and rejects incompatible cached profiles. It validates output counts and package entries before reporting completion.
 
 All local game-derived output stays outside the public repository. Detailed device logs and unsanitized workstation paths also remain local.
+
+## Stable-emulator geometry path
+
+After the callback fixes, stock Ryujinx 1.3.3 opens the Ubisoft intro movie and then throws `KeyNotFoundException: Output.Position.0.0` while converting a vertex shader for geometry-shader emulation on Apple M1. This is a host exception; the guest crash log from earlier dispatch traps is stale.
+
+The dumped vertex shader writes only clip-distance lane 0. Ryujinx's `Translator.cs` initializes all eight lanes whenever any lane is written, while `ResourceReservations.cs` allocates only the written mask. `VertexToCompute.cs` cannot lower seven synthetic stores; they reach SPIR-V generation without a graphics output block. Disabling output pruning and asynchronous variants did not change the error.
+
+The optional [stable-source patch](../patches/ryujinx-1.3.3-clip-distance.patch) reserves all eight lanes for initialized VS output and matching GS input, preserving the guest write mask, zero-mask case and existing GS output layout. It applies to official tag 1.3.3, commit `e2143d43bcb6762340d8a01f20e7b5fdf104f02f`. Source review and patch application passed; building and runtime validation are still pending. This is a modified stable build, not an unmodified-release test or a Canary build.
+
+The test runner accepts an explicit `--emulator /path/to/Ryujinx`, records its path and SHA-256, distinguishes host shader exceptions from guest breaks and checks whether the guest crash log changed. A timeout before the application loads is rejected.

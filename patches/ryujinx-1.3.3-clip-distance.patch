@@ -1,0 +1,64 @@
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/ResourceReservations.cs b/src/Ryujinx.Graphics.Shader/Translation/ResourceReservations.cs
+--- a/src/Ryujinx.Graphics.Shader/Translation/ResourceReservations.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/ResourceReservations.cs
+@@ -76,7 +76,8 @@
+             bool isTransformFeedbackEmulated,
+             bool vertexAsCompute,
+             IoUsage? vacInput,
+-            IoUsage vacOutput) : this(isTransformFeedbackEmulated, vertexAsCompute)
++            IoUsage vacOutput,
++            bool initializeVertexClipDistances) : this(isTransformFeedbackEmulated, vertexAsCompute)
+         {
+             if (vertexAsCompute)
+             {
+@@ -84,14 +85,14 @@
+ 
+                 if (vacInput.HasValue)
+                 {
+-                    InputSizePerInvocation = FillIoOffsetMap(gpuAccessor, StorageKind.Input, vacInput.Value);
++                    InputSizePerInvocation = FillIoOffsetMap(gpuAccessor, StorageKind.Input, vacInput.Value, initializeClipDistances: true);
+                 }
+ 
+-                OutputSizePerInvocation = FillIoOffsetMap(gpuAccessor, StorageKind.Output, vacOutput);
+-            }
+-        }
+-
+-        private int FillIoOffsetMap(IGpuAccessor gpuAccessor, StorageKind storageKind, IoUsage vacUsage)
++                OutputSizePerInvocation = FillIoOffsetMap(gpuAccessor, StorageKind.Output, vacOutput, initializeVertexClipDistances);
++            }
++        }
++
++        private int FillIoOffsetMap(IGpuAccessor gpuAccessor, StorageKind storageKind, IoUsage vacUsage, bool initializeClipDistances)
+         {
+             int offset = 0;
+ 
+@@ -102,7 +103,10 @@
+ 
+             _offsets.Add(new IoDefinition(storageKind, IoVariable.PointSize), offset++);
+ 
+-            int clipDistancesWrittenMap = vacUsage.ClipDistancesWritten;
++            // Vertex output initialization writes all eight clip distances if the shader writes any.
++            int clipDistancesWrittenMap = initializeClipDistances && vacUsage.ClipDistancesWritten != 0
++                ? byte.MaxValue
++                : vacUsage.ClipDistancesWritten;
+ 
+             while (clipDistancesWrittenMap != 0)
+             {
+diff --git a/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs b/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
+--- a/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/TranslatorContext.cs
+@@ -476,7 +476,13 @@
+                 ioUsage = ioUsage.Combine(_vertexOutput);
+             }
+ 
+-            return new ResourceReservations(GpuAccessor, IsTransformFeedbackEmulated, vertexAsCompute: true, _vertexOutput, ioUsage);
++            return new ResourceReservations(
++                GpuAccessor,
++                IsTransformFeedbackEmulated,
++                vertexAsCompute: true,
++                _vertexOutput,
++                ioUsage,
++                initializeVertexClipDistances: Stage == ShaderStage.Vertex);
+         }
+ 
+         public void SetVertexOutputMapForGeometryAsCompute(TranslatorContext vertexContext)
