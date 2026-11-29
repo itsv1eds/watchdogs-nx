@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('nro', type=Path)
+    ap.add_argument('--seconds', type=int, default=60)
+    args = ap.parse_args()
+    nro = args.nro.resolve()
+    emulator = ROOT / 'out/emulator/Ryujinx.app/Contents/MacOS/Ryujinx'
+    profile = ROOT / 'out/emulator/profile'
+    user_config = Path.home() / 'Library/Application Support/Ryujinx/Config.json'
+    if not nro.is_file() or not emulator.is_file():
+        ap.error('NRO or the separately installed stable emulator is missing')
+    if not (profile / 'system/prod.keys').is_file():
+        ap.error('The isolated emulator profile has no prod.keys')
+    before = digest(user_config)
+    log = ROOT / 'out/logs/ryujinx-stable-latest.log'
+    log.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    timed_out = False
+    with log.open('w') as stream:
+        process = subprocess.Popen([str(emulator), '-r', str(profile), str(nro)],
+                                   stdout=stream, stderr=subprocess.STDOUT,
+                                   start_new_session=True)
+        try:
+            code = process.wait(timeout=args.seconds)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            timed_out = True
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                code = process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                code = process.wait()
+    output = log.read_text(errors='replace')
+    report = {'nro': str(nro), 'seconds': round(time.monotonic() - started, 2),
+              'returncode': code, 'stopped_by_runner': timed_out,
+              'stable_1_3_3_confirmed': 'Ryujinx Version: 1.3.3' in output and 'Canary Version:' not in output,
+              'isolated_profile_confirmed': 'Launch Mode: Custom Path' in output,
+              'user_configuration_unchanged': digest(user_config) == before,
+              'invalid_memory_access': 'Invalid memory access' in output,
+              'rendering_verified': False, 'gameplay_verified': False}
+    (log.parent / 'ryujinx-stable-latest.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(json.dumps(report, indent=2))
+    if not report['user_configuration_unchanged'] or not report['stable_1_3_3_confirmed']:
+        raise SystemExit(1)
+    if code and not timed_out:
+        raise SystemExit(1)
+
+
+if __name__ == '__main__':
+    main()

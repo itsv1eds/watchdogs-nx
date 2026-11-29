@@ -1,0 +1,519 @@
+diff --git a/sdk/include/rex/codegen/function_graph.h b/sdk/include/rex/codegen/function_graph.h
+index fa08f367..12ad4a51 100644
+--- a/sdk/include/rex/codegen/function_graph.h
++++ b/sdk/include/rex/codegen/function_graph.h
+@@ -188,7 +188,8 @@ class FunctionGraph {
+   // callerAddr: address of the branch instruction
+   // isCallInstruction: true for bl (expects return), false for b (no return)
+   // Returns how the target should be treated during code generation.
+-  TargetKind classifyTarget(uint32_t target, uint32_t callerAddr, bool isCallInstruction) const;
++  TargetKind classifyTarget(uint32_t target, uint32_t callerAddr, bool isCallInstruction,
++                            const FunctionNode* owner = nullptr) const;
+ 
+  private:
+   std::vector<CodeBuffer> codeBuffers_;
+@@ -198,6 +199,9 @@ class FunctionGraph {
+   std::unordered_map<uint32_t, bool> functionHasXrefs_;  // entry -> hasXrefs
+   std::vector<std::pair<uint32_t, uint32_t>> chunks_;    // base, size pairs
+   MemoryReader memoryReader_;
++  // Address-based waiters avoid a scan of every PDATA function on each add.
++  // Store caller addresses rather than pointers: callers can be replaced or removed.
++  std::unordered_map<uint32_t, std::vector<uint32_t>> unresolvedCallersByTarget_;
+ 
+   // Notify all PENDING functions that a new function was added
+   void notifyFunctionAdded(FunctionNode* newFunction);
+diff --git a/sdk/src/audio/xma_context.cpp b/sdk/src/audio/xma_context.cpp
+index 3047dfba..15f8cc1f 100644
+--- a/sdk/src/audio/xma_context.cpp
++++ b/sdk/src/audio/xma_context.cpp
+@@ -37,6 +37,7 @@
+ 
+ #if defined(__aarch64__) && !REX_ARCH_AMD64
+ #include <arm_neon.h>
++#include <arm_acle.h>
+ #endif
+ 
+ extern "C" {
+@@ -452,10 +453,10 @@ uint64_t PacketKey(uint64_t seed, const uint8_t* data, size_t size) {
+     uint64_t v0, v1;
+     std::memcpy(&v0, data + i, 8);
+     std::memcpy(&v1, data + i + 8, 8);
+-    a = __builtin_aarch64_crc32cx(a, v0);
+-    b = __builtin_aarch64_crc32cx(b, v1);
++    a = __crc32cd(a, v0);
++    b = __crc32cd(b, v1);
+   }
+-  for (; i < size; ++i) a = __builtin_aarch64_crc32cb(a, data[i]);
++  for (; i < size; ++i) a = __crc32cb(a, data[i]);
+   return (uint64_t(b) << 32 | a) ^ seed * 0x9E3779B97F4A7C15ull;
+ #else
+   uint64_t h = seed * 0x9E3779B97F4A7C15ull ^ size;
+diff --git a/sdk/src/codegen/builders/context.cpp b/sdk/src/codegen/builders/context.cpp
+index 0b062a77..96ab9723 100644
+--- a/sdk/src/codegen/builders/context.cpp
++++ b/sdk/src/codegen/builders/context.cpp
+@@ -435,7 +435,7 @@ void BuilderContext::emit_conditional_branch(bool not_, std::string_view cond) {
+ 
+   // Use classifyTarget for consistent branch classification
+   // false = branch instruction (not a call), so own-base means loop back
+-  auto kind = graph().classifyTarget(target, base, false);
++  auto kind = graph().classifyTarget(target, base, false, &fn);
+ 
+   switch (kind) {
+     case TargetKind::InternalLabel:
+diff --git a/sdk/src/codegen/builders/control_flow.cpp b/sdk/src/codegen/builders/control_flow.cpp
+index 1c581ffc..038a5458 100644
+--- a/sdk/src/codegen/builders/control_flow.cpp
++++ b/sdk/src/codegen/builders/control_flow.cpp
+@@ -29,7 +29,7 @@ bool build_b(BuilderContext& ctx) {
+ 
+   // Use graph to classify the target - handles thunks that branch to nearby functions
+   // false = branch instruction (not a call), so own-base means loop back
+-  auto kind = ctx.graph().classifyTarget(target, ctx.base, false);
++  auto kind = ctx.graph().classifyTarget(target, ctx.base, false, &ctx.fn);
+ 
+   switch (kind) {
+     case TargetKind::InternalLabel:
+@@ -75,7 +75,7 @@ bool build_bl(BuilderContext& ctx) {
+ 
+   // Use graph to classify the target
+   // true = call instruction, so own-base means recursive call (not loop back)
+-  auto kind = ctx.graph().classifyTarget(target, ctx.base, true);
++  auto kind = ctx.graph().classifyTarget(target, ctx.base, true, &ctx.fn);
+ 
+   // Always set LR (unless skipLr); a PIC `bl` to a local label reads the LR as data
+   emitLrStore(ctx, kind == TargetKind::InternalLabel);
+@@ -148,7 +148,7 @@ bool build_bctr(BuilderContext& ctx) {
+         continue;
+       }
+ 
+-      auto kind = ctx.graph().classifyTarget(label, ctx.base, false);
++      auto kind = ctx.graph().classifyTarget(label, ctx.base, false, &ctx.fn);
+       switch (kind) {
+         case TargetKind::InternalLabel:
+           ctx.println("\t\tgoto loc_{:X};", label);
+diff --git a/sdk/src/codegen/function_graph.cpp b/sdk/src/codegen/function_graph.cpp
+index 47b0a5c9..d1c7f23a 100644
+--- a/sdk/src/codegen/function_graph.cpp
++++ b/sdk/src/codegen/function_graph.cpp
+@@ -1000,6 +1000,7 @@ void FunctionGraph::addUnresolvedJumpToFunction(uint32_t entry, uint32_t site, u
+   }
+ 
+   // Not resolvable yet - add as unresolved
++  unresolvedCallersByTarget_[target].push_back(entry);
+   node->addUnresolvedJump(site, target, isCall, conditional);
+   REXCODEGEN_TRACE("FunctionGraph: added unresolved {} 0x{:08X}->0x{:08X} to function 0x{:08X}",
+                    isCall ? "call" : "jump", site, target, entry);
+@@ -1288,9 +1289,9 @@ bool FunctionGraph::isMergeableEntryPoint(uint32_t addr) const {
+ }
+ 
+ TargetKind FunctionGraph::classifyTarget(uint32_t target, uint32_t callerAddr,
+-                                         bool isCallInstruction) const {
++                                         bool isCallInstruction, const FunctionNode* owner) const {
+   // Find the caller's function
+-  const FunctionNode* callerFn = getFunctionContaining(callerAddr);
++  const FunctionNode* callerFn = owner ? owner : getFunctionContaining(callerAddr);
+ 
+   // Case 1: Target is an import - always a call/tail-call
+   if (isImport(target)) {
+@@ -1322,11 +1323,16 @@ TargetKind FunctionGraph::classifyTarget(uint32_t target, uint32_t callerAddr,
+ }
+ 
+ void FunctionGraph::notifyFunctionAdded(FunctionNode* newFunction) {
+-  for (auto& [base, node] : functions_) {
+-    if (node.get() != newFunction && node->isPending()) {
++  auto waiting = unresolvedCallersByTarget_.find(newFunction->base());
++  if (waiting == unresolvedCallersByTarget_.end())
++    return;
++  for (uint32_t caller : waiting->second) {
++    auto* node = getFunction(caller);
++    if (node && node != newFunction && node->isPending()) {
+       node->tryResolveAgainst(newFunction);
+     }
+   }
++  unresolvedCallersByTarget_.erase(waiting);
+ }
+ 
+ }  // namespace rex::codegen
+diff --git a/sdk/src/codegen/gapfill_index.h b/sdk/src/codegen/gapfill_index.h
+new file mode 100644
+index 00000000..7d5ad931
+--- /dev/null
++++ b/sdk/src/codegen/gapfill_index.h
+@@ -0,0 +1,45 @@
++#pragma once
++
++// Local Watchdogs-NX optimization of the BSD-3-Clause ReXGlue gap-fill cleanup.
++// Candidate bounds are indexed; the original containsAddress predicate and
++// authority rules remain the final decision, including fragmented blocks.
++#include <rex/codegen/function_graph.h>
++#include <algorithm>
++#include <vector>
++
++namespace rex::codegen::detail {
++inline std::vector<uint32_t> FindAbsorbedGapFills(const FunctionGraph& graph) {
++  std::vector<const FunctionNode*> sorted;
++  for (const auto& [base, node] : graph.functions())
++    sorted.push_back(node.get());
++  std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) {
++    return a->base() < b->base();
++  });
++  std::vector<uint32_t> prefixEnd;
++  uint32_t maximum = 0;
++  for (const auto* node : sorted) {
++    maximum = std::max(maximum, uint32_t(node->base() + node->size()));
++    prefixEnd.push_back(maximum);
++  }
++  std::vector<uint32_t> removed;
++  for (const auto& [address, node] : graph.functions()) {
++    if (node->authority() != FunctionAuthority::GAP_FILL)
++      continue;
++    size_t i = std::upper_bound(sorted.begin(), sorted.end(), address,
++        [](uint32_t a, const auto* other) { return a < other->base(); }) - sorted.begin();
++    while (i) {
++      --i;
++      if (prefixEnd[i] <= address)
++        break;
++      const auto* other = sorted[i];
++      if (other->base() == address || !other->containsAddress(address))
++        continue;
++      if (other->authority() != FunctionAuthority::GAP_FILL || other->base() < address) {
++        removed.push_back(address);
++        break;
++      }
++    }
++  }
++  return removed;
++}
++}  // namespace rex::codegen::detail
+diff --git a/sdk/src/codegen/phase_gapfill.cpp b/sdk/src/codegen/phase_gapfill.cpp
+index 8a7f5a55..7b3f95a6 100644
+--- a/sdk/src/codegen/phase_gapfill.cpp
++++ b/sdk/src/codegen/phase_gapfill.cpp
+@@ -15,6 +15,7 @@
+ 
+ #include <rex/codegen/phases.h>
+ #include "phase_helpers.h"
++#include "gapfill_index.h"
+ 
+ #include <rex/logging.h>
+ 
+@@ -178,30 +179,7 @@ void gapFillCodeRegions(CodegenContext& ctx) {
+ 
+ void cleanupAbsorbedGapFills(CodegenContext& ctx) {
+   auto& graph = ctx.graph;
+-  std::vector<uint32_t> toRemove;
+-
+-  for (const auto& [addr, node] : graph.functions()) {
+-    if (node->authority() != FunctionAuthority::GAP_FILL)
+-      continue;
+-
+-    for (const auto& [otherAddr, otherNode] : graph.functions()) {
+-      if (otherAddr == addr)
+-        continue;
+-      if (!otherNode->containsAddress(addr))
+-        continue;
+-
+-      // This GAP_FILL is inside another function's blocks
+-      if (otherNode->authority() != FunctionAuthority::GAP_FILL) {
+-        // Absorbed by higher authority - remove
+-        toRemove.push_back(addr);
+-        break;
+-      } else if (otherAddr < addr) {
+-        // Both GAP_FILL, other has lower address - it survives
+-        toRemove.push_back(addr);
+-        break;
+-      }
+-    }
+-  }
++  auto toRemove = detail::FindAbsorbedGapFills(graph);
+ 
+   for (uint32_t addr : toRemove) {
+     graph.removeFunction(addr);
+diff --git a/sdk/src/core/CMakeLists.txt b/sdk/src/core/CMakeLists.txt
+index f8bf5fa5..45bc1d3f 100644
+--- a/sdk/src/core/CMakeLists.txt
++++ b/sdk/src/core/CMakeLists.txt
+@@ -80,6 +80,7 @@ elseif(REXGLUE_PLATFORM_SWITCH)
+         memory_switch.cpp             # rex::memory API on top of the core
+         seh_switch.cpp                # SEH interface; faults inside SEH scopes are fatal
+         switch_libc_supplement.c      # pread, pwrite and friends: newlib declares them, libnx does not
++        switch_own_process_handle.cpp
+     )
+ elseif(UNIX)
+     # Linux and macOS/Darwin share the POSIX sources; Darwin-specific behavior
+diff --git a/sdk/src/core/guest_memory_switch.cpp b/sdk/src/core/guest_memory_switch.cpp
+index d75c7b34..13337a9c 100644
+--- a/sdk/src/core/guest_memory_switch.cpp
++++ b/sdk/src/core/guest_memory_switch.cpp
+@@ -16,6 +16,8 @@
+ #include <mutex>
+ #include <vector>
+ 
++extern "C" Handle RexSwitchOwnProcessHandle(Result* result);
++
+ namespace {
+ 
+ constexpr size_t kPageSize  = 0x1000;
+@@ -129,11 +131,8 @@ State& S() {
+     return s;
+ }
+ 
+-// banjo-nx (2026-10-17): hbloader passes the process handle; an emulator (Ryujinx) runs NROs without a loader, so
+-// there is none, and the current-process pseudo-handle stands in for it.
+-Handle Proc() {
+-  const Handle h = envGetOwnProcessHandle();
+-  return h != INVALID_HANDLE ? h : CUR_PROCESS_HANDLE;
++Handle Proc(Result* result = nullptr) {
++  return RexSwitchOwnProcessHandle(result);
+ }
+ 
+ /*
+@@ -431,6 +430,14 @@ uint8_t* RexGmInit(size_t size) {
+     std::lock_guard<std::mutex> lock(s.mutex);
+     if (s.base) return s.base;
+ 
++    // libnx's threadCreate also takes virtmemLock when acquiring a handle without hbloader.
++    Result rc = 0;
++    if (Proc(&rc) == INVALID_HANDLE) {
++        s.last_result = rc;
++        fprintf(stderr, "Unable to acquire the process handle for guest memory (0x%08X)\n", rc);
++        return nullptr;
++    }
++
+     /*
+      * kameo-nx (2026-11-05, found by the Torchlight port): the second argument of virtmemFindAslr is a guard, not an
+      * alignment. So the window was never on a 2 MB boundary, its 2 MB chunks never lined up with their physical
+diff --git a/sdk/src/core/switch_own_process_handle.cpp b/sdk/src/core/switch_own_process_handle.cpp
+new file mode 100644
+index 00000000..72433728
+--- /dev/null
++++ b/sdk/src/core/switch_own_process_handle.cpp
+@@ -0,0 +1,98 @@
++#include <switch.h>
++
++#include <atomic>
++
++namespace {
++
++constexpr u64 kReceiveTimeoutNs = 5'000'000'000ULL;
++
++struct SelfHandleRequest {
++  Handle server = INVALID_HANDLE;
++  Handle process = INVALID_HANDLE;
++  Result result = 0;
++};
++
++void ReceiveSelfHandle(void* argument) {
++  auto& request = *static_cast<SelfHandleRequest*>(argument);
++  hipcMakeRequest(armGetTls(), {});
++  s32 index = -1;
++  request.result = svcReplyAndReceive(&index, &request.server, 1, INVALID_HANDLE, kReceiveTimeoutNs);
++  if (R_SUCCEEDED(request.result)) {
++    const auto message = hipcParseRequest(armGetTls());
++    if (index == 0 && message.meta.type == CmifCommandType_Request &&
++        message.meta.num_copy_handles == 1 && message.meta.num_move_handles == 0 &&
++        message.data.copy_handles[0] != INVALID_HANDLE) {
++      request.process = message.data.copy_handles[0];
++      hipcMakeRequest(armGetTls(), {});
++      const Result reply = svcReplyAndReceive(&index, &request.server, 0, request.server, 0);
++      // The reply is sent before the zero-time receive on an empty wait list.
++      if (reply != KERNELRESULT(TimedOut)) request.result = reply;
++    } else {
++      for (u32 i = 0; i < message.meta.num_copy_handles; ++i) svcCloseHandle(message.data.copy_handles[i]);
++      for (u32 i = 0; i < message.meta.num_move_handles; ++i) svcCloseHandle(message.data.move_handles[i]);
++      request.result = MAKERESULT(Module_Libnx, LibnxError_BadInput);
++    }
++  }
++  // Closing the server also releases a pending synchronous send on failure.
++  svcCloseHandle(request.server);
++}
++
++Handle MakeSelfProcessHandle(Result& result) {
++  SelfHandleRequest request;
++  Handle client = INVALID_HANDLE;
++  result = svcCreateSession(&request.server, &client, 0, 0);
++  if (R_FAILED(result)) return INVALID_HANDLE;
++
++  Thread worker{};
++  result = threadCreate(&worker, ReceiveSelfHandle, &request, nullptr, 0x4000, 0x2c, -2);
++  if (R_SUCCEEDED(result)) {
++    result = threadStart(&worker);
++    if (R_SUCCEEDED(result)) {
++      // Copying the pseudo-handle over HIPC inserts a real handle in our process table.
++      HipcMetadata metadata{};
++      metadata.type = CmifCommandType_Request;
++      metadata.num_copy_handles = 1;
++      auto message = hipcMakeRequest(armGetTls(), metadata);
++      message.copy_handles[0] = CUR_PROCESS_HANDLE;
++      const Result send_result = svcSendSyncRequest(client);
++      svcCloseHandle(client);
++      threadWaitForExit(&worker);
++      threadClose(&worker);
++
++      result = R_FAILED(request.result) ? request.result : send_result;
++      if (R_SUCCEEDED(result)) return request.process;
++      if (request.process != INVALID_HANDLE) svcCloseHandle(request.process);
++      return INVALID_HANDLE;
++    }
++    threadClose(&worker);
++  }
++  svcCloseHandle(client);
++  svcCloseHandle(request.server);
++  return INVALID_HANDLE;
++}
++
++}  // namespace
++
++extern "C" Handle RexSwitchOwnProcessHandle(Result* result) {
++  const Handle loader = envGetOwnProcessHandle();
++  if (loader != INVALID_HANDLE) {
++    if (result) *result = 0;
++    return loader;
++  }
++
++  static Mutex mutex{};
++  static std::atomic<Handle> cached{INVALID_HANDLE};
++  Handle process = cached.load(std::memory_order_acquire);
++  Result rc = 0;
++  if (process == INVALID_HANDLE) {
++    mutexLock(&mutex);
++    process = cached.load(std::memory_order_relaxed);
++    if (process == INVALID_HANDLE) {
++      process = MakeSelfProcessHandle(rc);
++      if (process != INVALID_HANDLE) cached.store(process, std::memory_order_release);
++    }
++    mutexUnlock(&mutex);
++  }
++  if (result) *result = rc;
++  return process;
++}
+diff --git a/sdk/src/system/xmemory.cpp b/sdk/src/system/xmemory.cpp
+index 9b2d9953..cf78b0c1 100644
+--- a/sdk/src/system/xmemory.cpp
++++ b/sdk/src/system/xmemory.cpp
+@@ -309,9 +309,12 @@ bool Memory::Initialize() {
+   // accesses 0x8000001C and expects a specific constant value.
+   // Reference: xenia-canary 78f97f8ff.
+   uint32_t unknown_xex_range;
+-  heaps_.v80000000.Alloc(0x40000, 4 * 1024, memory::kMemoryAllocationCommit,
+-                         memory::kMemoryProtectRead | memory::kMemoryProtectWrite, false,
+-                         &unknown_xex_range);
++  if (!heaps_.v80000000.Alloc(0x40000, 4 * 1024, memory::kMemoryAllocationCommit,
++                              memory::kMemoryProtectRead | memory::kMemoryProtectWrite, false,
++                              &unknown_xex_range)) {
++    REXSYS_ERROR("Unable to allocate the start of the XEX range.");
++    return false;
++  }
+ 
+   uint32_t value_to_write = rex::byte_swap(uint32_t(0x2a6e3f38));
+   std::memcpy(TranslateVirtual(0x80000000 + 0x1C), &value_to_write, sizeof(uint32_t));
+@@ -1606,13 +1609,17 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t
+   alignment = rex::round_up(alignment, page_size_);
+   uint32_t page_count = get_page_count(size, page_size_, page_size_shift_);
+   low_address = std::max(heap_base_, rex::align(low_address, alignment));
+-  high_address = std::min(heap_base_ + (heap_size_ - 1), rex::align(high_address, alignment));
+-  if (high_address < low_address) {
++  // high_address is the inclusive last byte. Do not round it up to the alignment, as that
++  // could allow a page beyond the requested range.
++  high_address = std::min(heap_base_ + (heap_size_ - 1), high_address);
++  if (high_address < low_address ||
++      ((uint64_t(high_address) - heap_base_ + 1) >> page_size_shift_) == 0) {
+     REXSYS_ERROR("BaseHeap::Alloc invalid requested range");
+     return false;
+   }
+   uint32_t low_page_number = (low_address - heap_base_) >> page_size_shift_;
+-  uint32_t high_page_number = (high_address - heap_base_) >> page_size_shift_;
++  uint32_t high_page_number =
++      uint32_t((uint64_t(high_address) - heap_base_ + 1) >> page_size_shift_) - 1;
+   low_page_number = std::min(uint32_t(page_table_.size()) - 1, low_page_number);
+   high_page_number = std::min(uint32_t(page_table_.size()) - 1, high_page_number);
+   if (high_page_number < low_page_number) {
+diff --git a/sdk/src/ui/switch_code_blocks.cpp b/sdk/src/ui/switch_code_blocks.cpp
+index c2eba53e..ec72febc 100644
+--- a/sdk/src/ui/switch_code_blocks.cpp
++++ b/sdk/src/ui/switch_code_blocks.cpp
+@@ -24,8 +24,7 @@
+  * The cost: the loader's copy can't be given back (it's in the middle of the heap, with .data after it), so the text and
+  * read-only data take their size again in memory, about 60 MB.
+  *
+- * An emulator runs NROs without a loader, as CodeStatic memory, which can't be unmapped. There the code stays where it is
+- * and the swap is tested on pages of its own instead.
++ * A directly loaded NRO has CodeStatic text that cannot be remapped. The constructor skips the swap without hbloader.
+  *
+  * banjo_code_blocks = false in katamari.toml turns it off. The cvars aren't read yet, so this looks at the file itself; the
+  * cvar is in guest_memory_switch.cpp, so the key is known. The built-in defaults can't turn it off.
+@@ -39,6 +38,10 @@
+ 
+ #include <switch.h>
+ 
++#ifndef REX_SWITCH_CONFIG_BASENAME
++#define REX_SWITCH_CONFIG_BASENAME "katamari.toml"
++#endif
++
+ extern "C" {
+ // The executable's first instruction. Not __start__, an absolute linker symbol that is never relocated (the first build of
+ // 1.0.1 used it, and the swap left the code where it was).
+@@ -191,7 +194,7 @@ bool TurnedOffInToml() {
+   const char* bar = strrchr(nro, '/');
+   if (!bar) return false;
+   char path[FS_MAX_PATH];
+-  const int n = snprintf(path, sizeof(path), "%s%.*skatamari.toml", strchr(nro, ':') ? "" : "sdmc:",
++  const int n = snprintf(path, sizeof(path), "%s%.*s" REX_SWITCH_CONFIG_BASENAME, strchr(nro, ':') ? "" : "sdmc:",
+                          static_cast<int>(bar - nro + 1), nro);
+   if (n <= 0 || static_cast<size_t>(n) >= sizeof(path)) return false;
+   FILE* f = fopen(path, "r");
+@@ -208,44 +211,6 @@ bool TurnedOffInToml() {
+   return off;
+ }
+ 
+-/*
+- * No loader: the swap on two pages of its own, the normal path only. The refusals can't be tested here: Ryujinx accepted a
+- * wrong old copy and a new copy that isn't heap, then ran the wrong page, although its source says it refuses both
+- * (not explained). What the put-back path does has only been read, never run.
+- */
+-void SelfTest(Handle proc) {
+-  static const u32 kReturns1[] = {0x52800020, 0xd65f03c0};  // mov w0, #1; ret
+-  static const u32 kReturns2[] = {0x52800040, 0xd65f03c0};  // mov w0, #2; ret
+-  CodePage stub, code;
+-  const auto say = [](const char* what) {
+-    snprintf(g_status, sizeof(g_status), "[code blocks] no loader (an emulator), left where it is; swap self-test: %s", what);
+-  };
+-  if (!MapCodePage(proc, kStub, sizeof(kStub), &stub)) return say("FAILED, no page for the swap");
+-  if (!MapCodePage(proc, kReturns1, sizeof(kReturns1), &code)) return say("FAILED, no page to swap");
+-  const auto swap = reinterpret_cast<u32 (*)(Args*)>(stub.va);
+-  const auto run = reinterpret_cast<int (*)()>(code.va);
+-  if (run() != 1) return say("FAILED, the first page does not run");
+-  void* second = memalign(kPage, kPage);
+-  if (!second) return say("FAILED, no second page");
+-  memset(second, 0, kPage);
+-  memcpy(second, kReturns2, sizeof(kReturns2));
+-  armDCacheFlush(second, kPage);
+-  Args a = {};
+-  a.process = proc;
+-  a.count = 1;
+-  a.seg[0] = {reinterpret_cast<u64>(code.va), reinterpret_cast<u64>(code.heap), reinterpret_cast<u64>(second), kPage,
+-              Perm_Rx};
+-  const u32 good = swap(&a);
+-  const int after_good = run();
+-  char what[64];
+-  snprintf(what, sizeof(what), "%s (0x%X, runs %d)", good == 0 && after_good == 2 ? "passed" : "FAILED", good, after_good);
+-  say(what);
+-  svcUnmapProcessCodeMemory(proc, reinterpret_cast<u64>(code.va), reinterpret_cast<u64>(second), kPage);
+-  free(second);
+-  free(code.heap);
+-  UnmapCodePage(proc, stub);
+-}
+-
+ void Apply(Handle proc) {
+   const u64 text_va = reinterpret_cast<u64>(&_start);
+   MemoryInfo text = {}, ro = {}, old = {};
+@@ -308,7 +273,7 @@ void Apply(Handle proc) {
+ __attribute__((constructor(101))) void RexCodeBlocksInit() {
+   const Handle proc = envGetOwnProcessHandle();
+   if (proc == INVALID_HANDLE) {
+-    SelfTest(CUR_PROCESS_HANDLE);
++    snprintf(g_status, sizeof(g_status), "[code blocks] skipped (no loader process handle)");
+     return;
+   }
+   if (TurnedOffInToml()) {

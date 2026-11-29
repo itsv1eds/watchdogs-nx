@@ -1,0 +1,33 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "switch-release",
+      "displayName": "Nintendo Switch Release",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../out/switch",
+      "toolchainFile": "${sourceDir}/../vendor/rehatched-base/tools/switch/cmake/switch-devkitA64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": true,
+        "REXSDK_DIR": "${sourceDir}/../vendor/rehatched-base/sdk"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "switch-release",
+      "configurePreset": "switch-release",
+      "targets": [
+        "watchdogs"
+      ],
+      "jobs": 2
+    }
+  ]
+}

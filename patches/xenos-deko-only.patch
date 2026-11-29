@@ -1,0 +1,242 @@
+diff --git a/app/thirdparty/reblue-XenosRecomp/XenosRecomp/main.cpp b/app/thirdparty/reblue-XenosRecomp/XenosRecomp/main.cpp
+index 88a4152b..d2fe9046 100644
+--- a/app/thirdparty/reblue-XenosRecomp/XenosRecomp/main.cpp
++++ b/app/thirdparty/reblue-XenosRecomp/XenosRecomp/main.cpp
+@@ -6,6 +6,7 @@
+ #include "banjo_pred_select.h"
+ #include "banjo_bool_spec.h"
+ #include <atomic>
++#include <fstream>
+ // banjo-nx: rewritten shaders (BANJO_HLSL_OVERRIDE) that fell back to their own text.
+ static std::atomic<size_t> banjoOverrideFallbacks{0};
+ static std::atomic<size_t> banjoKillShaders{0}, banjoDepthShaders{0};  // banjo-nx (banjo_gpu_depth_only)
+@@ -34,6 +35,67 @@ static void writeAllBytes(const char* filePath, const void* data, size_t dataSiz
+     fclose(file);
+ }
+ 
++#ifdef RENUT_RECOMP
++static bool validDekoSpirvHeader(const void* data, size_t size)
++{
++    if (size < 24 || size % sizeof(uint32_t) != 0)
++        return false;
++    uint32_t header[5];
++    std::memcpy(header, data, sizeof(header));
++    return header[0] == 0x07230203 && header[1] == 0x00010000 &&
++        header[3] > 0 && header[3] <= 0x3FFFFF && header[4] == 0;
++}
++
++static bool hasDekoSpirv(const std::filesystem::path& path)
++{
++    std::ifstream file(path, std::ios::binary | std::ios::ate);
++    const auto size = file.tellg();
++    std::array<char, 20> header;
++    return size >= 24 && file.seekg(0) && file.read(header.data(), header.size()) &&
++        validDekoSpirvHeader(header.data(), static_cast<size_t>(size));
++}
++
++static bool writeDekoOutput(const std::filesystem::path& path, const void* data, size_t size)
++{
++    auto temp = path;
++    temp += ".tmp";
++    std::ofstream file(temp, std::ios::binary | std::ios::trunc);
++    file.write(static_cast<const char*>(data), size);
++    file.close();
++    if (!file)
++        return false;
++    std::error_code ec;
++    std::filesystem::rename(temp, path, ec);
++    return !ec;
++}
++
++static bool prepareDekoProfile(const std::filesystem::path& dir, std::string_view include)
++{
++    std::filesystem::create_directories(dir);
++    auto profile = fmt::format("renut-deko3d-only-v1\nshader-common {:016X}\n",
++        XXH3_64bits(include.data(), include.size()));
++    for (const auto* name : {"BANJO_RENUT_PRED_FETCH", "BANJO_RENUT_BOOL_SPEC", "BANJO_CENTROID",
++             "BANJO_RENUT_LITERALS_CBUF", "BANJO_RENUT_PRED_SELECT"})
++    {
++        const char* value = std::getenv(name);
++        profile += fmt::format("{} {} {}\n", name, value != nullptr, value != nullptr ? value : "");
++    }
++
++    const auto path = dir / ".deko3d-profile";
++    if (std::filesystem::exists(path))
++    {
++        std::ifstream file(path, std::ios::binary);
++        return std::string(std::istreambuf_iterator<char>(file), {}) == profile;
++    }
++    for (const auto& entry : std::filesystem::directory_iterator(dir))
++    {
++        if (entry.path().extension() == ".spv")
++            return false;
++    }
++    return writeDekoOutput(path, profile.data(), profile.size());
++}
++#endif
++
+ struct RecompiledShader
+ {
+     uint8_t* data = nullptr;
+@@ -102,6 +164,18 @@ int main(int argc, char** argv)
+         ;
+ 
+ #ifdef RENUT_RECOMP
++    const bool dekoOnly = std::getenv("BANJO_DEKO3D_ONLY") != nullptr;
++    const char* dekoDir = std::getenv("BANJO_DEKO3D_SPIRV_DIR");
++    const bool dumpOnly = std::getenv("BANJO_HLSL_DUMP_ONLY") != nullptr;
++    const char* overrideDir = std::getenv("BANJO_HLSL_OVERRIDE");
++    if (dekoOnly && ((!dekoDir || !*dekoDir) || dumpOnly || (overrideDir && *overrideDir) ||
++                     !std::filesystem::is_directory(input)))
++    {
++        fmt::println(stderr, "BANJO_DEKO3D_ONLY requires directory input and BANJO_DEKO3D_SPIRV_DIR, "
++            "without BANJO_HLSL_DUMP_ONLY or BANJO_HLSL_OVERRIDE");
++        return 2;
++    }
++
+     std::string hlslDumpDir;
+     if (argc > 4)
+         hlslDumpDir = argv[4];
+@@ -113,6 +187,14 @@ int main(int argc, char** argv)
+     auto includeData = readAllBytes(includeInput, includeSize);
+     std::string_view include(reinterpret_cast<const char*>(includeData.get()), includeSize);
+ 
++#ifdef RENUT_RECOMP
++    if (dekoOnly && !prepareDekoProfile(dekoDir, include))
++    {
++        fmt::println(stderr, "Missing or incompatible deko3d SPIR-V cache profile in {}", dekoDir);
++        return 2;
++    }
++#endif
++
+     if (std::filesystem::is_directory(input))
+     {
+         std::vector<std::unique_ptr<uint8_t[]>> files;
+@@ -213,7 +295,7 @@ int main(int argc, char** argv)
+ 
+         std::atomic<uint32_t> progress = 0;
+ 
+-        std::for_each(std::execution::par_unseq, shaders.begin(), shaders.end(), [&](auto& hashShaderPair)
++        auto recompileShader = [&](auto& hashShaderPair)
+             {
+                 auto& shader = hashShaderPair.second;
+                 const XXH64_hash_t hash = hashShaderPair.first;
+@@ -280,7 +362,6 @@ int main(int argc, char** argv)
+ 
+                 // banjo-nx (package 27): the first of the two runs around tools/renut_early_alpha.py only dumps the
+                 // pixel shaders (BANJO_HLSL_DUMP_ONLY): no compile, and its cache file is thrown away.
+-                const bool dumpOnly = std::getenv("BANJO_HLSL_DUMP_ONLY") != nullptr;
+                 if (!hlslDumpDir.empty() && (recompiler.isPixelShader || !dumpOnly))
+                 {
+                     auto path = std::filesystem::path(hlslDumpDir) /
+@@ -305,7 +386,7 @@ int main(int argc, char** argv)
+                 // its own text where there is one. If the rewritten text does not compile, the shader's own text is
+                 // compiled instead (a shader is never lost to the pass).
+                 std::string originalHlsl;
+-                if (const char* overrideDir = std::getenv("BANJO_HLSL_OVERRIDE"); overrideDir && *overrideDir)
++                if (overrideDir && *overrideDir)
+                 {
+                     auto path = std::filesystem::path(overrideDir) /
+                         (shader.sourceName.empty()
+@@ -328,6 +409,48 @@ int main(int argc, char** argv)
+ 
+                 thread_local DxcCompiler dxcCompiler;
+ 
++#ifdef RENUT_RECOMP
++                if (dekoOnly)
++                {
++                    const auto stem = fmt::format("{}_{:016X}", recompiler.isPixelShader ? "ps" : "vs", hash);
++                    const auto base = std::filesystem::path(dekoDir) / stem;
++                    const auto spvPath = base.string() + ".spv";
++                    const auto failurePath = base.string() + ".fail";
++                    const char* failure = nullptr;
++                    if (!hasDekoSpirv(spvPath))
++                    {
++                        IDxcBlob* deko = dxcCompiler.compile(recompiler.out, recompiler.isPixelShader, false, true, true);
++                        if (deko == nullptr)
++                            failure = "dxc-deko3d-compile-failed";
++                        else
++                        {
++                            const auto* bytes = deko->GetBufferPointer();
++                            const size_t size = deko->GetBufferSize();
++                            if (!validDekoSpirvHeader(bytes, size))
++                                failure = "invalid-deko3d-spirv-header";
++                            else if (!writeDekoOutput(spvPath, bytes, size))
++                                failure = "deko3d-spirv-write-failed";
++                            deko->Release();
++                        }
++                    }
++                    if (failure)
++                    {
++                        recordFailure(failure);
++                        if (!writeDekoOutput(failurePath, failure, std::strlen(failure)))
++                            recordFailure("deko3d-failure-report-write-failed");
++                    }
++                    else
++                    {
++                        std::error_code ec;
++                        std::filesystem::remove(failurePath, ec);
++                    }
++                    const size_t currentProgress = ++progress;
++                    if (currentProgress % 10 == 0 || currentProgress == shaders.size())
++                        fmt::println("Deko3d shaders processed: {}/{}", currentProgress, shaders.size());
++                    return;
++                }
++#endif
++
+ #ifdef XENOS_RECOMP_DXIL
+                 shader.dxil = dxcCompiler.compile(recompiler.out, recompiler.isPixelShader, recompiler.specConstantsMask != 0, false);
+ #ifdef RENUT_RECOMP
+@@ -385,7 +508,7 @@ int main(int argc, char** argv)
+                 // banjo-nx (deko3d renderer, docs/deko3d-renderer.md): with BANJO_DEKO3D_SPIRV_DIR, also the SPIR-V the
+                 // deko3d build converts (tools/deko3d_shaders.py): -DBANJO_DEKO3D, D3D clip space. <dir>/<vs|ps>_<hash>.spv,
+                 // and <hash>.fail with DXC's reason when it does not compile. Game data: the build tree only.
+-                if (const char* dekoDir = std::getenv("BANJO_DEKO3D_SPIRV_DIR"); dekoDir && *dekoDir)
++                if (dekoDir && *dekoDir)
+                 {
+                     const std::string stem = fmt::format("{}_{:016X}", recompiler.isPixelShader ? "ps" : "vs", hash);
+                     std::error_code ec;
+@@ -408,14 +531,23 @@ int main(int argc, char** argv)
+                 size_t currentProgress = ++progress;
+                 if ((currentProgress % 10) == 0 || (currentProgress == shaders.size() - 1))
+                     fmt::println("Recompiling shaders... {}%", currentProgress / float(shaders.size()) * 100.0f);
+-            });
++            };
++#ifdef RENUT_RECOMP
++        if (dekoOnly)
++            std::for_each(shaders.begin(), shaders.end(), recompileShader);
++        else
++#endif
++            std::for_each(std::execution::par_unseq, shaders.begin(), shaders.end(), recompileShader);
+ 
+         if (!g_failures.empty())
+         {
+             fmt::println(stderr, "Recompile failures ({}):", g_failures.size());
+             for (const auto& failure : g_failures)
+                 fmt::println(stderr, "  hash=0x{:016X} reason={}", failure.hash, failure.reason);
+-            return 2;
++#ifdef RENUT_RECOMP
++            if (!dekoOnly)
++#endif
++                return 2;
+         }
+ 
+ #ifdef RENUT_RECOMP
+@@ -541,6 +673,17 @@ int main(int argc, char** argv)
+         f.println("extern const uint32_t g_shaderCacheLayout = 7;");
+ #endif
+ 
++#ifdef RENUT_RECOMP
++        if (dekoOnly)
++        {
++            if (!writeDekoOutput(output, f.out.data(), f.out.size()))
++            {
++                fmt::println(stderr, "Could not write shader metadata to {}", output);
++                return 2;
++            }
++            return g_failures.empty() ? 0 : 2;
++        }
++#endif
+         writeAllBytes(output, f.out.data(), f.out.size());
+     }
+     else

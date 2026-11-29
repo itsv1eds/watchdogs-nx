@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a reproducible build or runtime problem.
+body:
+  - type: markdown
+    attributes:
+      value: This is an early development port. Share log excerpts; do not upload game data, generated game code, firmware or console keys.
+  - type: input
+    id: commit
+    attributes:
+      label: Source commit
+      placeholder: Commit hash
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment and game revision
+      description: Build host, toolchain, console or emulator version, and game title/media/version identifiers.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Describe the expected and actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Remove credentials and personal paths before posting.
+      render: text

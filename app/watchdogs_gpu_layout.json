@@ -1,0 +1,19 @@
+{
+  "device_allocation_size": 24704,
+  "globals": {
+    "kGlobalQwordVa": "0x83FE0848",
+    "kVdGlobalDeviceImportSlot": "0x82000A68",
+    "kDeviceCapsVa": "0x820116B0",
+    "kFullViewport": "0x82000CA4",
+    "kFormatTable": "0x8200C7E0",
+    "kHiZOwnerVa": "0x8405C0DC",
+    "kGameNoLargePagesVa": "0x8405C0C4",
+    "kRenderStateTable": "0x83FE0850",
+    "kSamplerStateTable": "0x83FE0D10"
+  },
+  "pixel_shader_register": {
+    "address": "0x824C7280",
+    "code_size": 56,
+    "code_sha256": "712a52f481eccacaf42323d1958fe943d84f9ec5a70f312ca55b03f37a52d35b"
+  }
+}

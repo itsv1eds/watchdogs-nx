@@ -1,0 +1,4 @@
+banjo_code_blocks = false
+banjo_renderer = "renut"
+renut_gpu_backend = "deko3d"
+banjo_renut_core_layout = true

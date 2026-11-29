@@ -1,0 +1,2 @@
+setjmp_address = 0x838B7B90
+longjmp_address = 0x838B7E60

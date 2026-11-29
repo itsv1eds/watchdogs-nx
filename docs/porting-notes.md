@@ -1,0 +1,54 @@
+# Porting notes
+
+## Executable identity
+
+| Field | Value |
+| --- | --- |
+| Title ID | `555308B7` |
+| Media ID | `36AA5B8D` |
+| Base XEX version | `0.0.0.2` |
+| Library XDK version | `2.0.21256.0` |
+| Image base | `0x82000000` |
+| Entrypoint | `0x824B72A8` |
+| File | `game.xex` |
+| SHA-256 | `542fb28a8440839b837629c98c4a3f558387ef7c9251006b4d34985399ee477b` |
+
+The disc launcher `default.xex` is retained in the game files, but is not the recompilation entrypoint.
+
+## Graphics mapping
+
+The [D3D map](../app/watchdogs_d3d_map.json) records reference addresses, candidate addresses, corroborating checks and unresolved handlers. It is derived from executable structure and state-table indices. It does not enable hooks by itself; [renderer preparation](../tools/prepare_renderer.py) applies the confirmed subset.
+
+The [layout manifest](../app/watchdogs_gpu_layout.json) contains the verified data relocations:
+
+| Data | Watch Dogs address |
+| --- | --- |
+| Global device qword | `0x83FE0848` |
+| VdGlobalDevice import slot | `0x82000A68` |
+| HiZ owner | `0x8405C0DC` |
+| Physical allocator large-page flag | `0x8405C0C4` |
+| Render-state table | `0x83FE0850` |
+| Sampler-state table | `0x83FE0D10` |
+| Format table | `0x8200C7E0` |
+| Device capabilities | `0x820116B0` |
+| Full viewport data | `0x82000CA4` |
+
+The device allocation is `0x6080` bytes. The source game's values, not a blanket offset adjustment from another port, were used. Pixel-shader registration is observed at `0x824C7280`.
+
+## Control flow and CRT
+
+The SDK patch indexes unresolved callers, replaces quadratic absorbed-gap cleanup and classifies branches using the actual emitting function when functions overlap. The graph harness compares the optimized cleanup with the original exhaustive relation on randomized graphs.
+
+The verified CRT jump pair is `setjmp = 0x838B7B90`, `longjmp = 0x838B7E60`. The [inspection script](../tools/map_watchdogs_crt.py) checks the full register save/restore structure and callers. The five XAPI fiber entrypoints used by FC4 were not confirmed in this executable and were not copied into the Watch Dogs configuration.
+
+## Memory fixes
+
+The SDK originally rounded an inclusive allocation ceiling upward. The focused FC4-NX fix keeps only complete pages below that ceiling; the regression checks `0x19010FFF` and `0xFFFFFFFF` through the real SDK allocator.
+
+Ordinary Ryujinx 1.3.3 rejects the current-process pseudo-handle in process-memory mapping calls. The Switch SDK patch obtains a real self-process handle through a private local HIPC session. It obtains the handle before taking `virtmemLock`, preserves eager alias mapping in an emulator and leaves libnx's loader environment unchanged. The dedicated memory NRO probe passed.
+
+## Shader pipeline
+
+The source uses FAT3 version 8. The inspector checks archive/table bounds and extracts validated Xenos containers. The resumable shader driver uses one or two workers, records its tool/input fingerprints and rejects incompatible cached profiles. It validates output counts and package entries before reporting completion.
+
+All local game-derived output stays outside the public repository. Detailed device logs and unsanitized workstation paths also remain local.

@@ -1,0 +1,101 @@
+# Building from source
+
+This is a development workflow, not a verified fresh-clone installer. The current host is Apple Silicon macOS. Windows, Linux and native desktop game builds are not maintained by these scripts.
+
+## Prerequisites
+
+- Xcode Command Line Tools / Apple Clang with the required C++23 support. Local development used Apple Clang 21.
+- CMake 3.25 or later, Ninja and Python 3.
+- Host `spirv-cross` and `zstd` commands. `spirv-val` is useful for additional shader validation.
+- devkitPro with devkitA64, libnx, Switch portlibs and deko3d. The toolchain defaults to `/opt/devkitpro`, or uses `DEVKITPRO`.
+- Your own extracted Xbox 360 game files matching the [supported executable](porting-notes.md).
+
+## 1. Fetch and build the host tools
+
+```sh
+bash tools/bootstrap_macos.sh
+bash tools/bootstrap_graphics_macos.sh
+```
+
+The SDK/base dependency is pinned to `e54087eeb70d75a3fab680ec87b1ea65cd1877e7`. Local patches are applied with checks; unknown dependency changes are not overwritten. The graphics bootstrap fetches DXC from a pinned `renderbag/dxc-bin` revision and builds the Xenos translator and host deko3d tools.
+
+Dependencies are kept under ignored `vendor/`; host build outputs are under ignored `out/`.
+
+## 2. Prepare your game files
+
+```sh
+out/python/bin/python tools/prepare_assets.py "/path/to/extracted/game"
+```
+
+The folder must contain `game.xex`. A parent folder containing `WD/game.xex` is also accepted. The executable fingerprint is checked before an APFS working clone is made in `out/game_base`; `app/assets` links to that clone. The original files are preserved. This macOS preparation path uses `cp -cR` and requires an APFS destination.
+
+Use the base game revision. TU4 and DLC are not applied by this script.
+
+## 3. Generate PowerPC code
+
+```sh
+bash tools/codegen.sh --ignore-stamp
+```
+
+Use `--ignore-stamp` after generator changes. Do not substitute `--force`, which permits validation bypasses. Generated game C++ and image dumps stay local.
+
+The committed D3D map is already available; rebuilding it is not part of a normal build. Reproducing the mapping research requires additional locally supplied reference-game inputs.
+
+## 4. Prepare the game shaders
+
+```sh
+out/python/bin/python tools/inspect_assets.py out/game_base
+mkdir -p out/shader-full
+BANJO_HLSL_DUMP_ONLY=1 out/shader-tools/XenosRecomp/XenosRecomp \
+  out/assets/shader_containers out/shader-full/reflection.cpp \
+  vendor/rehatched-base/app/thirdparty/reblue-XenosRecomp/XenosRecomp/shader_common.h
+out/python/bin/python tools/build_game_shaders.py --jobs 1
+```
+
+The full set currently contains 13,964 unique containers. `--jobs 2` is available for hosts with sufficient resources. The shader driver is resumable and checks its input/tool fingerprints. If the profile changes, use a new output directory as instructed by the tool.
+
+The generated package is `out/shader-deko3d/deko3d_glsl.bin`. It is game-derived data and must remain local. Default-variant DKSH validation of every shader is separate from SPIR-V/GLSL conversion.
+
+## 5. Compile the Switch executable
+
+```sh
+bash tools/configure_switch.sh
+cmake --build out/switch --target watchdogs -j2
+```
+
+The expected output is `out/switch/watchdogs.nro`. Compiling hundreds of generated translation units can take substantial time. The current source tree has not yet produced a verified gameplay run.
+
+The application loads this layout:
+
+```text
+switch/watchdogs-nx/
+  watchdogs.nro
+  watchdogs.toml
+  deko3d_glsl.bin
+  game_root/
+    game.xex
+    default.xex
+    ...your remaining extracted files...
+```
+
+Physical Switch operation still needs validation. The intended launch mode is homebrew title takeover with the full application memory budget.
+
+## Diagnostics
+
+```sh
+bash tools/check_graph.sh
+out/python/bin/python tools/compile_switch_smoke.py --count 3 --jobs 2
+bash tools/build_memory_probe.sh
+```
+
+The graph harness tests the generator without game assets. The compile smoke test needs a configured game build and does not link or prove gameplay. The memory probe is a standalone NRO built from the actual Switch SDK memory implementation.
+
+Ordinary Ryujinx 1.3.3 is used for local testing, with a separate profile under `out/emulator/profile`. Supply your own emulator installation, firmware and keys. `tools/run_stable_emulator.py` expects the executable under `out/emulator/Ryujinx.app`; it always supplies the separate root path and checks that the normal user configuration remains unchanged.
+
+```sh
+python3 tools/stage_runtime.py
+python3 tools/run_stable_emulator.py \
+  out/emulator/profile/sdcard/switch/watchdogs-nx/watchdogs.nro --seconds 120
+```
+
+The staging helper currently creates a developer test layout and enables bounded frame captures. It is not a public release packager. Emulator startup, memory probes, screenshots and playable gameplay are tracked as separate results.
