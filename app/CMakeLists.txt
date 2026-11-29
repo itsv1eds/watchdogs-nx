@@ -35,11 +35,15 @@ else()
     add_executable(watchdogs ${WATCHDOGS_SOURCES})
 endif()
 
-rexglue_setup_target(watchdogs)
+rexglue_setup_target(watchdogs GPU_PLUGINS xenos)
 
 foreach(target watchdogs watchdogs_recomp)
     target_compile_options(${target} PRIVATE -ffp-contract=off -fno-strict-aliasing)
 endforeach()
+
+set_source_files_properties(
+    "${CMAKE_CURRENT_SOURCE_DIR}/generated/game/watchdogs_register.cpp"
+    PROPERTIES COMPILE_OPTIONS "-O0")
 
 if(REXGLUE_PLATFORM_SWITCH)
     include(cmake/watchdogs_gpu.cmake)

@@ -16,3 +16,5 @@ void ForEachKey(void (*callback)(void*, const char*, bool), void* context) {
 }
 
 }
+
+extern "C" const bool g_banjo_store_cards = false;

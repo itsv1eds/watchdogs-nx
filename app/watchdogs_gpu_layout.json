@@ -15,5 +15,19 @@
     "address": "0x824C7280",
     "code_size": 56,
     "code_sha256": "712a52f481eccacaf42323d1958fe943d84f9ec5a70f312ca55b03f37a52d35b"
+  },
+  "imports": {
+    "821C4F68": {
+      "address": "0x82404E60",
+      "code_size": 84,
+      "code_sha256": "1cbf798300b0ff7ed1784e3b3123a05c8a81c8cc89fa4e0482af34b5e23d9392",
+      "name": "GameXMemFree"
+    },
+    "8267B468": {
+      "address": "0x82402180",
+      "code_size": 12,
+      "code_sha256": "e2d7bd866ed7f3e307cff714b83a60dec9cf2cff62512469e5bc2db0305ddea9",
+      "name": "GuestGetCurrentThreadId"
+    }
   }
 }

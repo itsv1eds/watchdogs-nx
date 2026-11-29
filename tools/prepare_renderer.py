@@ -102,6 +102,16 @@ def main():
                 if count:
                     relocated.append({'file': str(relative), 'name': name, 'address': address})
         if relative.parts[:2] == ('d3d', 'hooks'):
+            for reference, entry in layout['imports'].items():
+                old = '__imp__sub_' + reference
+                if old not in text:
+                    continue
+                image = (ROOT / 'out/game_base_image.bin').read_bytes()
+                offset = int(entry['address'], 16) - 0x82000000
+                code = image[offset:offset + entry['code_size']]
+                if hashlib.sha256(code).hexdigest() != entry['code_sha256']:
+                    raise ValueError('Renderer import code changed: ' + entry['name'])
+                text = text.replace(old, '__imp__sub_' + entry['address'][2:])
             def remap(match):
                 macro, address = match.group(1), match.group(2)
                 entry = hooks.get(address)

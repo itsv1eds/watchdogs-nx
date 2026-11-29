@@ -48,6 +48,8 @@ function(watchdogs_setup_gpu)
         "${WATCHDOGS_BASE}/app/src/cpu/blur_microbench.cpp"
         "${WATCHDOGS_ROOT}/out/runtime/watchdogs_runtime_keys.cpp"
         "${WATCHDOGS_BASE}/app/src/profiler/profiler.cpp"
+        "${WATCHDOGS_BASE}/app/src/profiler/cpu_profiler_switch.cpp"
+        "${WATCHDOGS_BASE}/app/src/profiler/stall_watch_switch.cpp"
         "${REXSDK_DIR}/src/graphics/register_file.cpp"
         "${REXSDK_DIR}/src/graphics/format/ucode.cpp"
         "${REXSDK_DIR}/src/graphics/pipeline/shader/interpreter.cpp")

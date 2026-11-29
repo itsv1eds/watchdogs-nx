@@ -5,7 +5,7 @@ Last reviewed: **2026-11-29**. This page reports evidence from local development
 ## Completed checks
 
 - Generated 917 files, including 455 PowerPC recompilation translation units. No unresolved-branch diagnostics remained after the function-ownership fix.
-- Compiled representative generated units with devkitA64, including the translation unit affected by the branch fix.
+- Compiled all 455 generated PowerPC translation units with devkitA64 and linked the complete Switch NRO. Game units retain production optimization; the large function-registration unit uses `-O0` to avoid pathological compiler time.
 - Built the complete native renderer object library and its Switch dependencies.
 - Matched 286 of 292 reference D3D hooks. Of these, 245 have identical non-branch instruction words; state-table indices corroborate 222 state handlers. The additional pixel-shader registration observer brings the registered total to 287.
 - Extracted 13,964 unique shader containers: 9,263 pixel shaders and 4,701 vertex shaders. All were converted to deko3d SPIR-V and GLSL without reported failures.
@@ -16,7 +16,9 @@ Last reviewed: **2026-11-29**. This page reports evidence from local development
 
 ## In progress
 
-The complete Switch executable is compiling. An automated local follow-up rebuilds pending changes, stages the runtime files, and performs a bounded emulator run with logs and frame captures. These steps do not mark gameplay as verified automatically.
+The first complete NRO was tested in ordinary Ryujinx 1.3.3 with an isolated profile. The native deko3d device, runtime shader compiler self-test, 1280×720 swapchain, guest-memory arena, game-file mount and function table initialized successfully. Guest startup then reached `rex::runtime::InvalidFunctionTrap` through `sub_832F8F18` and aborted before any verified game frame. The next task is to resolve the missing indirect-call target. The normal user configuration was unchanged.
+
+The local follow-up script rebuilds incrementally, stages runtime files and performs a bounded emulator run with logs and frame captures. These steps do not mark gameplay as verified automatically.
 
 ## Unverified and incomplete
 

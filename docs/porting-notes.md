@@ -35,6 +35,10 @@ The [layout manifest](../app/watchdogs_gpu_layout.json) contains the verified da
 
 The device allocation is `0x6080` bytes. The source game's values, not a blanket offset adjustment from another port, were used. Pixel-shader registration is observed at `0x824C7280`.
 
+The renderer imports the game's `XMemFree` at `0x82404E60`, corroborated by calls from the mapped resource destructor at `0x82404CAC`, `0x82404CB8` and `0x82404E44`. `GetCurrentThreadId` is at `0x82402180`; its three-instruction body matches the reference implementation exactly. Preparation checks both target code fingerprints before rewriting imports. Store-card tracking remains disabled because this project does not instrument generated guest stores.
+
+The SDK's static GPU factory is linked through the Xenos plugin target; runtime rendering uses the explicitly configured native reNut/deko3d backend. The native CPU profiler and stall watcher are linked from the pinned dependency.
+
 ## Control flow and CRT
 
 The SDK patch indexes unresolved callers, replaces quadratic absorbed-gap cleanup and classifies branches using the actual emitting function when functions overlap. The graph harness compares the optimized cleanup with the original exhaustive relation on randomized graphs.

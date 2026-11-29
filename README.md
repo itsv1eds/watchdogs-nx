@@ -35,7 +35,7 @@ The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pi
 | Game shaders | 13,964 containers converted to deko3d SPIR-V and GLSL; external package built |
 | Default shader compilation | 32 representative shaders compiled to DKSH with uam |
 | Stable emulator memory test | Passed in ordinary Ryujinx 1.3.3 using an isolated profile |
-| Complete game executable | Full Switch build in progress |
+| Complete game executable | NRO built; first stable-emulator run reaches guest startup, then aborts |
 | Title screen, gameplay, audio and saves | Not verified |
 | Physical Switch testing | Not performed |
 | Title Update 4 and DLC | Not integrated |
