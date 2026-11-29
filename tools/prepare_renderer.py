@@ -233,6 +233,29 @@ def main():
             enabled.extend(['WatchDogs_BeginCommandBuffer_observer',
                             'WatchDogs_EndCommandBuffer_observer',
                             'WatchDogs_RunCommandBuffer_replay'])
+        if relative == 'gpu/render/textures.cpp':
+            same_data_old = ('bool SameData(const u32 a[6], const u32 b[6]) {\n'
+                             '  constexpr u32 kDimensionMask = 0x600u;  // fetch dword 5 bits 9-10\n'
+                             '  return a[1] == b[1] && a[2] == b[2] && (a[5] & kDimensionMask) == (b[5] & kDimensionMask);\n'
+                             '}')
+            same_data_new = ('bool SameData(const u32 a[6], const u32 b[6]) {\n'
+                             '  constexpr u32 kDimensionMask = 0x600u;  // fetch dword 5 bits 9-10\n'
+                             '  if (a[2] != b[2] || (a[5] & kDimensionMask) != (b[5] & kDimensionMask))\n'
+                             '    return false;\n'
+                             '  if (a[1] == b[1])\n'
+                             '    return true;\n'
+                             '  constexpr u32 kFormatMask = 0x3Fu;\n'
+                             '  if (((a[1] ^ b[1]) & ~kFormatMask) == 0) {\n'
+                             '    const u32 fa = a[1] & kFormatMask;\n'
+                             '    const u32 fb = b[1] & kFormatMask;\n'
+                             '    if ((fa == 6u && fb == 50u) || (fa == 50u && fb == 6u))\n'
+                             '      return true;\n'
+                             '  }\n'
+                             '  return false;\n'
+                             '}')
+            if text.count(same_data_old) != 1:
+                raise ValueError('SameData body not found in textures.cpp')
+            text = text.replace(same_data_old, same_data_new)
         text = adapt_scanout(text, relative)
         if not path.exists() or path.read_text() != text:
             path.write_text(text)
