@@ -49,6 +49,8 @@ The first stable-emulator boot exposed an unregistered virtual-dispatch thunk at
 
 `tools/map_virtual_thunks.py` recognizes a vtable load, optional immediate argument setup or register moves, a slot load, `mtctr` and `bctr`. Candidates must follow a terminal instruction/padding or have a pointer reference in the executable's data region. This boundary check excludes matching suffixes inside larger functions. The script reports remaining unregistered entries in this pattern family; an empty report is a static check, not gameplay validation. Generation completed with the normal validation enabled.
 
+The following run passed both wrapper traps and reached `0x839108D8`, referenced at `0x8225948C` in a 49-slot runtime vtable starting at `0x82259420`. The upstream vtable scanner requires Complete Object Locator RTTI metadata, so it does not discover every table used by this executable. `tools/map_pointer_tables.py` scans the data region for runs of at least three aligned executable pointers with at least half their targets already registered. New targets must follow a terminal instruction or padding. This identified 449 additional entrypoints, including 15 in the runtime vtable. A second scan after normal validated generation reported no remaining candidates under these rules. Runtime validation of the new targets is pending.
+
 ## Memory fixes
 
 The SDK originally rounded an inclusive allocation ceiling upward. The focused FC4-NX fix keeps only complete pages below that ceiling; the regression checks `0x19010FFF` and `0xFFFFFFFF` through the real SDK allocator.
