@@ -20,6 +20,8 @@ The latest NRO completed a bounded 120-second run in the isolated, patched stabl
 
 Front-buffer header handling now restores the original cached header and resolves copied headers by their normalized GPU storage identity. Native 1280×720 captures show the Ubisoft intro, Russian startup notice and Watch Dogs title screen. A 40-second run completed without prior exceptions. A subsequent 165-second test used the SDK input script: Xbox A at 60 seconds, X at 75 seconds and A at 90 seconds after the first input poll. Native captures verify the offline connection prompt, brightness calibration and main menu. Physical controller input, audio and gameplay remain unverified. Stock, unmodified Ryujinx 1.3.3 still needs the documented host clip-distance fix for this geometry-shader path.
 
+A repeated startup exposed the missing indirect callback `0x8344FF98`. Adding its instruction-verified function hint allowed the rebuilt NRO to reach a loading screen with gameplay tips. That run ended after approximately 179 seconds with a MoltenVK GPU hang and host `VK_ERROR_DEVICE_LOST`. No new guest dispatch trap or guest crash log was recorded. The GPU failure is under investigation; loading-screen output is not gameplay validation.
+
 The local follow-up script rebuilds incrementally, stages runtime files and performs a bounded emulator run. An explicit `--emulator` selects the isolated modified stable build; no run automatically marks gameplay verified.
 
 ## Unverified and incomplete

@@ -61,6 +61,8 @@ def main():
               'user_configuration_unchanged': digest(user_config) == before,
               'application_loaded': 'Loader Start: Application Loaded:' in output,
               'host_shader_exception': 'KeyNotFoundException' in output and 'Ryujinx.Graphics.Shader' in output,
+              'host_gpu_device_lost': 'VK_ERROR_DEVICE_LOST' in output or 'ErrorDeviceLost' in output,
+              'host_unhandled_exception': 'Unhandled exception' in output,
               'guest_broke_execution': 'GuestBrokeExecutionException' in output,
               'guest_crash_log_changed': digest(crash_log) != crash_before,
               'invalid_memory_access': 'Invalid memory access' in output,
@@ -69,6 +71,8 @@ def main():
     print(json.dumps(report, indent=2))
     if (not report['user_configuration_unchanged'] or not report['stable_1_3_3_confirmed'] or
             not report['isolated_profile_confirmed'] or not report['application_loaded']):
+        raise SystemExit(1)
+    if report['host_gpu_device_lost'] or report['host_unhandled_exception']:
         raise SystemExit(1)
     if code and not timed_out:
         raise SystemExit(1)
