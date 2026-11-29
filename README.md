@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="app/icon.jpg" alt="watchdogs-nx icon" width="128" height="128" />
+
 # watchdogs-nx
 
 **Watch Dogs · Xbox 360 → Nintendo Switch**
