@@ -33,7 +33,17 @@ HostTexture *FindPresentTextureLocked(u32 texture_va, const TextureFetch &fetch)
   if (valid(texture) && SameData(texture->desc, desc))
     return texture;
   texture = ResolvedAlias(texture_va, fetch, desc);
-  return valid(texture) && texture->gpu_written ? texture : nullptr;
+  if (valid(texture) && texture->gpu_written)
+    return texture;
+  HostTexture *best = nullptr;
+  for (const auto &[va, candidate] : g_textures) {
+    HostTexture *t = candidate.get();
+    if (valid(t) && t->gpu_written && SameData(t->desc, desc)) {
+      if (!best || t->used_frame >= best->used_frame)
+        best = t;
+    }
+  }
+  return best;
 }
 
 uint32_t PresentTextureSlotLocked(HostTexture &texture, const TextureFetch &fetch) {

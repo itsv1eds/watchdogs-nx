@@ -20,25 +20,37 @@ def clone(source, destination):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--assets-only', action='store_true')
+    parser.add_argument('--console', action='store_true',
+                        help='Stage a clean Nintendo Switch SD card folder under out/console-ready/switch/watchdogs-nx')
+    parser.add_argument('--include-assets', action='store_true',
+                        help='With --console, also clone game_root/ into the console staging directory')
     parser.add_argument('--capture-interval', type=int, default=20)
     parser.add_argument('--capture-max', type=int, default=30)
     args = parser.parse_args()
-    destination = ROOT / 'out/emulator/profile/sdcard/switch/watchdogs-nx'
+    destination = (ROOT / 'out/console-ready/switch/watchdogs-nx' if args.console
+                   else ROOT / 'out/emulator/profile/sdcard/switch/watchdogs-nx')
     assets = ROOT / 'out/game_base'
     expected = json.loads((ROOT / 'app/watchdogs_d3d_map.json').read_text())['game_xex_sha256']
-    if hashlib.sha256((assets / 'game.xex').read_bytes()).hexdigest() != expected:
-        raise SystemExit('Game executable does not match the compiled base version')
-    package = ROOT / 'out/shader-deko3d/deko3d_glsl.bin'
+    if not args.console or args.include_assets:
+        if hashlib.sha256((assets / 'game.xex').read_bytes()).hexdigest() != expected:
+            raise SystemExit('Game executable does not match the compiled base version')
+    opt_package = ROOT / 'out/shader-deko3d-opt/deko3d_glsl.bin'
+    package = opt_package if opt_package.is_file() else ROOT / 'out/shader-deko3d/deko3d_glsl.bin'
     with package.open('rb') as stream:
         magic, version, count = struct.unpack('<4sII', stream.read(12))
     if magic != b'BDKG' or version != 1 or count != 13964:
         raise SystemExit('The complete shader package is missing')
     destination.mkdir(parents=True, exist_ok=True)
-    clone(assets, destination / 'game_root')
-    clone(package, destination / package.name)
+    if not args.console or args.include_assets:
+        clone(assets, destination / 'game_root')
+    dest_pkg = destination / package.name
+    if dest_pkg.exists():
+        dest_pkg.unlink()
+    clone(package, dest_pkg)
     shutil.copy2(ROOT / 'app/watchdogs.toml', destination / 'watchdogs.toml')
-    with (destination / 'watchdogs.toml').open('a') as stream:
-        stream.write(f'\nnfsmw_captura_cada_s = {args.capture_interval}\nnfsmw_captura_max = {args.capture_max}\n')
+    if not args.console:
+        with (destination / 'watchdogs.toml').open('a') as stream:
+            stream.write(f'\nnfsmw_captura_cada_s = {args.capture_interval}\nnfsmw_captura_max = {args.capture_max}\n')
     if not args.assets_only:
         nro = ROOT / 'out/switch/watchdogs.nro'
         with nro.open('rb') as stream:
@@ -46,10 +58,13 @@ def main():
             if stream.read(4) != b'NRO0':
                 raise SystemExit('Invalid NRO')
         shutil.copy2(nro, destination / 'watchdogs.nro')
-    report = {'folder': str(destination), 'assets_staged': True,
+    report = {'folder': str(destination), 'console': args.console,
+              'assets_staged': (not args.console) or args.include_assets,
+              'shader_package': str(package.relative_to(ROOT)),
               'shaders': count, 'nro_staged': not args.assets_only,
               'gameplay_verified': False, 'tu4_applied': False}
-    (ROOT / 'out/staging-report.json').write_text(json.dumps(report, indent=2) + '\n')
+    if not args.console:
+        (ROOT / 'out/staging-report.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report, indent=2))
 
 

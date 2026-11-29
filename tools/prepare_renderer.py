@@ -222,7 +222,8 @@ def main():
                                 'render_thread::QueueFrame([front_buffer, swap_ordinal, scanout_fetch] {')
             lookup = '      image = FrontBufferImageLocked(front_buffer);'
             trace = ('\n      static u32 scanout_logged = 0;\n'
-                     '      if (scanout_logged++ < 8)\n'
+                     '      static u32 scanout_miss_logged = 0;\n'
+                     '      if (scanout_logged++ < 8 || (!image.texture && scanout_miss_logged++ < 16))\n'
                      '        RGPU_INFO("[watchdogs scanout] header {:08X}, image {} {}x{}, fetch '
                      '{:08X} {:08X} {:08X} {:08X} {:08X} {:08X}", front_buffer, '
                      'image.texture != nullptr, image.width, image.height, scanout_fetch[0], scanout_fetch[1], '
@@ -233,7 +234,7 @@ def main():
             enabled.extend(['WatchDogs_BeginCommandBuffer_observer',
                             'WatchDogs_EndCommandBuffer_observer',
                             'WatchDogs_RunCommandBuffer_replay'])
-        if relative == 'gpu/render/textures.cpp':
+        if relative == Path('render/textures.cpp'):
             same_data_old = ('bool SameData(const u32 a[6], const u32 b[6]) {\n'
                              '  constexpr u32 kDimensionMask = 0x600u;  // fetch dword 5 bits 9-10\n'
                              '  return a[1] == b[1] && a[2] == b[2] && (a[5] & kDimensionMask) == (b[5] & kDimensionMask);\n'
@@ -256,6 +257,20 @@ def main():
             if text.count(same_data_old) != 1:
                 raise ValueError('SameData body not found in textures.cpp')
             text = text.replace(same_data_old, same_data_new)
+            alias_old = ('  if (SameData(resolved->desc, desc))\n'
+                         '    return resolved;')
+            alias_new = ('  if (SameData(resolved->desc, desc))\n'
+                         '    return resolved;\n'
+                         '  if (!resolved->words && ((resolved->desc[1] ^ desc[1]) & ~0x3Fu) == 0 &&\n'
+                         '      resolved->desc[2] == desc[2] && ((resolved->desc[5] ^ desc[5]) & 0x600u) == 0) {\n'
+                         '    const u32 rf = resolved->desc[1] & 0x3Fu;\n'
+                         '    const u32 df = desc[1] & 0x3Fu;\n'
+                         '    if (rf == 23u && df == 6u)\n'
+                         '      return resolved;\n'
+                         '  }')
+            if text.count(alias_old) != 1:
+                raise ValueError('ResolvedAlias SameData check not found in textures.cpp')
+            text = text.replace(alias_old, alias_new)
         text = adapt_scanout(text, relative)
         if not path.exists() or path.read_text() != text:
             path.write_text(text)
