@@ -18,14 +18,14 @@ Last reviewed: **2026-11-29**. This page reports evidence from local development
 
 The latest NRO completed a bounded 120-second run in the isolated, patched stable Ryujinx 1.3.3 build. The previous shader-translator and guest-memory exceptions did not recur. The normal user configuration was unchanged. Original command-buffer Begin/End now feed native recording and replay; both command-buffer offsets and the inline allocator ABI were corrected against the guest instructions.
 
-Front-buffer header handling now restores the original cached header and resolves copied headers by their normalized GPU storage identity. Native 1280×720 captures show the Ubisoft intro, Russian startup notice and Watch Dogs title screen. A 40-second run completed without prior exceptions. Title-screen interaction, audio and gameplay remain unverified; a longer run is checking those next. Stock, unmodified Ryujinx 1.3.3 still needs the documented host clip-distance fix for this geometry-shader path.
+Front-buffer header handling now restores the original cached header and resolves copied headers by their normalized GPU storage identity. Native 1280×720 captures show the Ubisoft intro, Russian startup notice and Watch Dogs title screen. A 40-second run completed without prior exceptions. A subsequent 165-second test used the SDK input script: Xbox A at 60 seconds, X at 75 seconds and A at 90 seconds after the first input poll. Native captures verify the offline connection prompt, brightness calibration and main menu. Physical controller input, audio and gameplay remain unverified. Stock, unmodified Ryujinx 1.3.3 still needs the documented host clip-distance fix for this geometry-shader path.
 
 The local follow-up script rebuilds incrementally, stages runtime files and performs a bounded emulator run. An explicit `--emulator` selects the isolated modified stable build; no run automatically marks gameplay verified.
 
 ## Unverified and incomplete
 
-- Intro, startup notice and title screen are visually verified; progression into the menu and an in-game frame are not yet verified.
-- No gameplay, input, audio, save/load or campaign validation.
+- Intro, startup notice, title screen, brightness calibration and main menu are visually verified. An in-game frame is not yet verified.
+- Scripted startup input is verified; physical controller input, gameplay, audio, save/load and campaign behavior are not verified.
 - No frame-rate or memory-budget claims.
 - No physical Switch test.
 - TU4 compatibility was checked against the base patch signature, but the update is not applied. DLC is not integrated.

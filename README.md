@@ -36,7 +36,8 @@ The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pi
 | Default shader compilation | 32 representative shaders compiled to DKSH with uam |
 | Stable emulator memory test | Passed in ordinary Ryujinx 1.3.3 using an isolated profile |
 | Complete game executable | NRO built; intro, Russian startup notice and title screen captured in patched stable Ryujinx 1.3.3 |
-| Title screen, gameplay, audio and saves | Not verified |
+| Offline startup progression | Scripted A/X input reaches brightness calibration and the main menu |
+| Gameplay, physical controls, audio and saves | Not verified |
 | Physical Switch testing | Not performed |
 | Title Update 4 and DLC | Not integrated |
 
@@ -44,12 +45,14 @@ A successful compiler check, memory probe or shader conversion is recorded separ
 
 ## Verified startup output
 
-Native captures from the current NRO, losslessly compressed for this page. The title screen is visually verified; input-driven menu progression and gameplay are not yet verified. Testing currently uses the documented clip-distance fix on top of stable Ryujinx 1.3.3.
+Native captures from the current NRO, losslessly compressed for this page. The title screen, brightness calibration and main menu are visually verified. Scripted A/X input skips the Ubisoft connection prompt; gameplay remains unverified. Testing currently uses the documented clip-distance fix on top of stable Ryujinx 1.3.3.
 
-![Watch Dogs title screen rendered by the port](docs/screenshots/title-screen.png)
+![Watch Dogs main menu rendered by the port](docs/screenshots/main-menu.png)
 
 <details>
 <summary>Earlier startup captures</summary>
+
+![Watch Dogs title screen rendered by the port](docs/screenshots/title-screen.png)
 
 ![Ubisoft intro rendered by the port](docs/screenshots/first-boot-ubisoft.png)
 ![Russian startup notice rendered by the port](docs/screenshots/first-boot-notice-ru.png)
@@ -82,7 +85,7 @@ Continue with [the build guide](docs/building.md) to prepare your game files, bu
 
 ## What comes next
 
-- Complete the executable build and obtain the first verified game frame.
+- Start a new campaign and obtain the first verified in-game frame.
 - Validate controls, audio, saving and actual mission gameplay.
 - Integrate the title update and DLC with matching code generation.
 - Profile CPU/GPU costs and test on physical Switch hardware.
