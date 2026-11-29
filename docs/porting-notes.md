@@ -45,6 +45,10 @@ The SDK patch indexes unresolved callers, replaces quadratic absorbed-gap cleanu
 
 The verified CRT jump pair is `setjmp = 0x838B7B90`, `longjmp = 0x838B7E60`. The [inspection script](../tools/map_watchdogs_crt.py) checks the full register save/restore structure and callers. The five XAPI fiber entrypoints used by FC4 were not confirmed in this executable and were not copied into the Watch Dogs configuration.
 
+The first stable-emulator boot exposed an unregistered virtual-dispatch thunk at `0x82CC4F30` (called from `0x832F8F68`). Registering 48 exact four-instruction wrappers moved execution past that call. The next run exposed `0x832F6AD8`, a wrapper that also rearranges arguments. The manifest now includes 137 additional wrapper entrypoints in total.
+
+`tools/map_virtual_thunks.py` recognizes a vtable load, optional immediate argument setup or register moves, a slot load, `mtctr` and `bctr`. Candidates must follow a terminal instruction/padding or have a pointer reference in the executable's data region. This boundary check excludes matching suffixes inside larger functions. The script reports remaining unregistered entries in this pattern family; an empty report is a static check, not gameplay validation. Generation completed with the normal validation enabled.
+
 ## Memory fixes
 
 The SDK originally rounded an inclusive allocation ceiling upward. The focused FC4-NX fix keeps only complete pages below that ceiling; the regression checks `0x19010FFF` and `0xFFFFFFFF` through the real SDK allocator.

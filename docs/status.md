@@ -16,7 +16,7 @@ Last reviewed: **2026-11-29**. This page reports evidence from local development
 
 ## In progress
 
-The first complete NRO was tested in ordinary Ryujinx 1.3.3 with an isolated profile. The native deko3d device, runtime shader compiler self-test, 1280×720 swapchain, guest-memory arena, game-file mount and function table initialized successfully. Guest startup then reached `rex::runtime::InvalidFunctionTrap` through `sub_832F8F18` and aborted before any verified game frame. The next task is to resolve the missing indirect-call target. The normal user configuration was unchanged.
+The first complete NRO was tested in ordinary Ryujinx 1.3.3 with an isolated profile. The native deko3d device, runtime shader compiler self-test, 1280×720 swapchain, guest-memory arena, game-file mount and function table initialized successfully. Guest startup then reached `rex::runtime::InvalidFunctionTrap` through `sub_832F8F18` and aborted before any verified game frame. The missing target was identified as virtual-dispatch wrapper `0x82CC4F30`. After registering 48 wrappers, a second run passed that call and reached another missing wrapper at `0x832F6AD8`. The manifest now contains 137 additional wrapper entrypoints, checked against instruction patterns and entry boundaries/data pointers. Generation passed normal validation; the updated executable is rebuilding for the next runtime test. The normal user configuration was unchanged.
 
 The local follow-up script rebuilds incrementally, stages runtime files and performs a bounded emulator run with logs and frame captures. These steps do not mark gameplay as verified automatically.
 

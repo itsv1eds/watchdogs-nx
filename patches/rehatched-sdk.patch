@@ -388,6 +388,33 @@ index 00000000..72433728
 +  if (result) *result = rc;
 +  return process;
 +}
+diff --git a/sdk/src/system/function_dispatcher.cpp b/sdk/src/system/function_dispatcher.cpp
+index 27e3c214..b3598baa 100644
+--- a/sdk/src/system/function_dispatcher.cpp
++++ b/sdk/src/system/function_dispatcher.cpp
+@@ -13,6 +13,7 @@
+  *              role as a function dispatch table rather than a CPU emulator.
+  */
+ 
++#include <cstdio>
+ #include <rex/assert.h>
+ #include <rex/dbg.h>
+ #include <rex/logging.h>
+@@ -35,6 +36,14 @@ FunctionDispatcher* GetBoundFunctionDispatcher() {
+ }  // namespace
+ 
+ static void InvalidFunctionTrap(PPCContext& ctx, uint8_t* /*base*/) {
++#ifdef __SWITCH__
++  if (FILE* file = std::fopen("sdmc:/switch/rex_dispatch_trap.log", "a")) {
++    std::fprintf(file, "target=%08X lr=%08X ctr=%08X r3=%08X r11=%08X r31=%08X\n",
++                 ctx.last_indirect_target, uint32_t(ctx.lr), ctx.ctr.u32,
++                 ctx.r3.u32, ctx.r11.u32, ctx.r31.u32);
++    std::fclose(file);
++  }
++#endif
+   REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
+             ctx.last_indirect_target);
+ }
 diff --git a/sdk/src/system/xmemory.cpp b/sdk/src/system/xmemory.cpp
 index 9b2d9953..cf78b0c1 100644
 --- a/sdk/src/system/xmemory.cpp
