@@ -1,8 +1,20 @@
 diff --git a/app/thirdparty/plume/plume_deko3d.cpp b/app/thirdparty/plume/plume_deko3d.cpp
-index fcb66302..8fcc7a60 100644
+index fcb66302..251c6d6e 100644
 --- a/app/thirdparty/plume/plume_deko3d.cpp
 +++ b/app/thirdparty/plume/plume_deko3d.cpp
-@@ -1910,12 +1910,21 @@ namespace plume {
+@@ -1082,9 +1082,8 @@ namespace plume {
+                    (g_deko3dOptions.zcull ? 0u : uint32_t(DkQueueFlags_DisableZcull));
+         qm.commandMemorySize = 1u << 20;
+         qm.flushThreshold = qm.commandMemorySize / 8;
+-        // Scratch (local) memory per warp: Renut's biggest vertex shaders need 32 KB (uam's DKSH headers; 81 of the 4,881
+-        // need some), variants maybe more: 64 KB a warp (about 8 MB for the GPU's warps).
+-        qm.perWarpScratchMemorySize = 64u << 10;
++        // Scratch (local) memory per warp: Watch Dogs 3D vertex shaders need up to ~151 KB a warp.
++        qm.perWarpScratchMemorySize = 256u << 10;
+         perWarpScratch = qm.perWarpScratchMemorySize;
+         queue = dkQueueCreate(&qm);
+         if (!queue) {
+@@ -1910,12 +1909,21 @@ namespace plume {
                           uint32_t(job->stage), src.size(), body + (src.size() - rest), base, defines.c_str());
                  }
              }
