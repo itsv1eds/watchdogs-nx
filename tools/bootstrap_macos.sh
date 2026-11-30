@@ -16,6 +16,12 @@ else
     git -C "$BASE" apply --check "$ROOT/patches/rehatched-sdk.patch"
     git -C "$BASE" apply "$ROOT/patches/rehatched-sdk.patch"
 fi
+if git -C "$BASE" apply --reverse --check "$ROOT/patches/rehatched-memory-diagnostics.patch" 2>/dev/null; then
+    echo 'Memory failure diagnostics patch is already applied'
+else
+    git -C "$BASE" apply --check "$ROOT/patches/rehatched-memory-diagnostics.patch"
+    git -C "$BASE" apply "$ROOT/patches/rehatched-memory-diagnostics.patch"
+fi
 cmake -S "$BASE/sdk" -B "$ROOT/out/host-tools" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++

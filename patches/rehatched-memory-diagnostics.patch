@@ -1,0 +1,77 @@
+--- a/sdk/src/system/xmemory.cpp
++++ b/sdk/src/system/xmemory.cpp
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstring>
+ #include <utility>
+ 
+@@ -1744,7 +1745,26 @@
+   }
+   if (start_page_number == UINT_MAX || end_page_number == UINT_MAX) {
+     // Out of memory.
+-    REXSYS_ERROR("BaseHeap::Alloc failed to find contiguous range");
++    // Watch Dogs retries failed physical allocations thousands of times during loading.
++    // Keep the failure count and useful range statistics without a log write on every retry.
++    static std::atomic<uint64_t> failures{0};
++    const uint64_t failure = failures.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (failure <= 8 || (failure & (failure - 1)) == 0) {
++      uint32_t free_pages = 0, longest = 0, run = 0;
++      for (uint32_t page = low_page_number; page <= high_page_number; ++page) {
++        if (page_table_[page].state == 0) {
++          ++free_pages;
++          longest = std::max(longest, ++run);
++        } else {
++          run = 0;
++        }
++      }
++      REXSYS_ERROR("BaseHeap::Alloc failed to find contiguous range: failure {}, heap {:08X}+{:08X}, "
++                   "request {} bytes align {}, range {:08X}-{:08X}, page size {}, "
++                   "free {} bytes, longest free run {} bytes, top down {}",
++                   failure, heap_base_, heap_size_, size, alignment, low_address, high_address,
++                   page_size_, uint64_t(free_pages) * page_size_, uint64_t(longest) * page_size_, top_down);
++    }
+     assert_always("Heap exhausted!");
+     return false;
+   }
+@@ -2171,7 +2191,11 @@
+   uint32_t parent_address;
+   if (!parent_heap_->AllocRange(parent_heap_start, parent_heap_end, size, alignment,
+                                 allocation_type, protect, top_down, &parent_address)) {
+-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
++    static std::atomic<uint64_t> parent_failures{0};
++    const uint64_t failure = parent_failures.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (failure <= 8 || (failure & (failure - 1)) == 0)
++      REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap: "
++                   "failure {}, heap {:08X}, request {} bytes align {}", failure, heap_base_, size, alignment);
+     return false;
+   }
+ 
+@@ -2204,7 +2228,11 @@
+   // TODO(benvanik): flag for ensure-not-committed?
+   uint32_t parent_base_address = GetPhysicalAddress(base_address);
+   if (!parent_heap_->AllocFixed(parent_base_address, size, alignment, allocation_type, protect)) {
+-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
++    static std::atomic<uint64_t> parent_failures{0};
++    const uint64_t failure = parent_failures.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (failure <= 8 || (failure & (failure - 1)) == 0)
++      REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap: "
++                   "failure {}, heap {:08X}, request {} bytes align {}", failure, heap_base_, size, alignment);
+     return false;
+   }
+ 
+@@ -2242,7 +2270,11 @@
+   uint32_t parent_address;
+   if (!parent_heap_->AllocRange(parent_low_address, parent_high_address, size, alignment,
+                                 allocation_type, protect, top_down, &parent_address)) {
+-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
++    static std::atomic<uint64_t> parent_failures{0};
++    const uint64_t failure = parent_failures.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (failure <= 8 || (failure & (failure - 1)) == 0)
++      REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap: "
++                   "failure {}, heap {:08X}, request {} bytes align {}", failure, heap_base_, size, alignment);
+     return false;
+   }
+ 

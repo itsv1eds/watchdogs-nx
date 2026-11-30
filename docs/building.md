@@ -93,6 +93,16 @@ The optional `--shader-cache` copies a local cache with the matching compiler ta
 
 ## Diagnostics
 
+For a saved hardware run containing `watchdogs_*.log`, `deko3d.log` and optionally `rex_profile.log`, print a compact summary and check whether the current cache covers failed runtime variants:
+
+```sh
+python3 tools/summarize_console_run.py out/console-logs/run012 \
+  --cache out/cache/deko3d_shaders-run012.bin \
+  --output out/console-logs/run012/summary.json
+```
+
+The memory diagnostic patch records request/range/free-span details for the first eight contiguous allocation failures and subsequent power-of-two counts. It also samples the paired parent-heap error messages. Allocation behavior is unchanged; the counts still expose repeated failures without tens of thousands of duplicate log writes.
+
 ```sh
 bash tools/check_graph.sh
 out/python/bin/python tools/compile_switch_smoke.py --count 3 --jobs 2
