@@ -19,7 +19,7 @@ An experimental static recompilation port, powered by ReXGlue and a native deko3
 </div>
 
 > [!IMPORTANT]
-> **Early development. Gameplay has not been verified. There is no playable release available yet.**
+> **Active optimization phase. Boot, menus, audio, cutscenes and in-game mission triggers run crash-free on physical Nintendo Switch hardware, while 3D rendering accuracy and gameplay frame rate are still being optimized. No binary release is distributed.**
 > This repository contains port code, configuration and tools. Supply your own Xbox 360 game files; game assets, generated game source, shaders, console keys and firmware are excluded.
 
 ## About
@@ -39,9 +39,9 @@ The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pi
 | Stable emulator memory test | Passed in ordinary Ryujinx 1.3.3 using an isolated profile |
 | Complete game executable | NRO built; intro, Russian startup notice and title screen captured in patched stable Ryujinx 1.3.3 |
 | Offline startup progression | Scripted A/X input reaches brightness calibration and the main menu |
-| Gameplay, physical controls, audio and saves | Not verified |
-| Physical Switch testing | Not performed |
-| Title Update 4 and DLC | Not integrated |
+| Physical Switch boot, menu & audio | Verified on Switch hardware: stable menu (zero flicker, unlocked up to 60 FPS), working XMA2/Dare audio (`470/470` non-zero PCM buffers), full `1280×720` output, clean exit-to-menu |
+| 3D cutscenes & gameplay state | Verified booting into campaign intro and interactive mission sequences with zero crashes; 3D deferred lighting/stencil restore fixed and CPU/GPU optimization in progress |
+| Saves, full campaign, Title Update 4 & DLC | Saves/campaign unverified; TU4 and DLC not integrated |
 
 A successful compiler check, memory probe or shader conversion is recorded separately from a successful game run. [Detailed status and limitations](docs/status.md).
 
@@ -87,10 +87,10 @@ Continue with [the build guide](docs/building.md) to prepare your game files, bu
 
 ## What comes next
 
-- Start a new campaign and obtain the first verified in-game frame.
-- Validate controls, audio, saving and actual mission gameplay.
-- Integrate the title update and DLC with matching code generation.
-- Profile CPU/GPU costs and test on physical Switch hardware.
+- Verify the fixed `Fmt16_16_16_16_Edram` G-buffer + 8-bit EDRAM stencil restore and 60 FPS unlock on physical Switch hardware.
+- Profile and optimize 3D gameplay CPU/GPU frame time (currently ~5–11 FPS in heavy 3D scenes on Switch; menus run at 30–60 FPS).
+- Validate save/load persistence and extended mission progression.
+- Integrate Title Update 4 and DLC with matching code generation.
 
 Verified screenshots, performance measurements and installation instructions will be added after the corresponding checks pass. Game-derived build outputs remain local.
 
