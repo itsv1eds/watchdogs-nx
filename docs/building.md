@@ -120,3 +120,5 @@ python3 tools/run_stable_emulator.py \
 ```
 
 The staging helper currently creates a developer test layout and enables bounded frame captures. It is not a public release packager. Emulator startup, memory probes, screenshots and playable gameplay are tracked as separate results.
+
+The emulator runner also checks the NRO folder's `deko3d.log` for fence stalls lasting at least 32 seconds. A changed graphics log containing such a stall fails validation even without a host exception. An unchanged log from an earlier run is ignored. Both the legacy SD-root and application-local guest crash logs participate in validation.

@@ -16,6 +16,13 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
 
+def gpu_fence_stall_seconds(path, before):
+    if not path.is_file() or digest(path) == before:
+        return 0
+    return max((int(value) for value in re.findall(
+        r'a fence has not signalled after (\d+) s', path.read_text(errors='replace'))), default=0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('nro', type=Path)
@@ -32,8 +39,10 @@ def main():
     if not (profile / 'system/prod.keys').is_file():
         ap.error('The isolated emulator profile has no prod.keys')
     before = digest(user_config)
-    crash_log = profile / 'sdcard/switch/rex_crash.log'
-    crash_before = digest(crash_log)
+    crash_logs = [profile / 'sdcard/switch/rex_crash.log', nro.parent / 'logs/rex/rex_crash.log']
+    crash_before = [digest(path) for path in crash_logs]
+    graphics_log = nro.parent / 'deko3d.log'
+    graphics_before = digest(graphics_log)
     log = ROOT / 'out/logs/ryujinx-stable-latest.log'
     log.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -53,6 +62,7 @@ def main():
                 os.killpg(process.pid, signal.SIGKILL)
                 code = process.wait()
     output = log.read_text(errors='replace')
+    fence_stall = gpu_fence_stall_seconds(graphics_log, graphics_before)
     report = {'nro': str(nro), 'emulator': str(emulator),
               'emulator_sha256': digest(emulator), 'seconds': round(time.monotonic() - started, 2),
               'returncode': code, 'stopped_by_runner': timed_out,
@@ -64,7 +74,9 @@ def main():
               'host_gpu_device_lost': 'VK_ERROR_DEVICE_LOST' in output or 'ErrorDeviceLost' in output,
               'host_unhandled_exception': 'Unhandled exception' in output,
               'guest_broke_execution': 'GuestBrokeExecutionException' in output,
-              'guest_crash_log_changed': digest(crash_log) != crash_before,
+              'guest_crash_log_changed': any(digest(path) != previous for path, previous in zip(crash_logs, crash_before)),
+              'guest_gpu_fence_stall_max_seconds': fence_stall,
+              'guest_gpu_fence_stall': fence_stall >= 32,
               'invalid_memory_access': 'Invalid memory access' in output,
               'rendering_verified': False, 'gameplay_verified': False}
     (log.parent / 'ryujinx-stable-latest.json').write_text(json.dumps(report, indent=2) + '\n')
@@ -72,7 +84,10 @@ def main():
     if (not report['user_configuration_unchanged'] or not report['stable_1_3_3_confirmed'] or
             not report['isolated_profile_confirmed'] or not report['application_loaded']):
         raise SystemExit(1)
-    if report['host_gpu_device_lost'] or report['host_unhandled_exception']:
+    if any(report[key] for key in ('host_gpu_device_lost', 'host_unhandled_exception',
+                                  'host_shader_exception', 'guest_broke_execution',
+                                  'guest_crash_log_changed', 'invalid_memory_access',
+                                  'guest_gpu_fence_stall')):
         raise SystemExit(1)
     if code and not timed_out:
         raise SystemExit(1)
