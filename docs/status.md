@@ -4,6 +4,16 @@ Last reviewed: **2026-11-30**. This page reports evidence from local development
 
 ## Latest hardware evidence and builds
 
+### Run 013 (486p), pipeline list recovery, and multi-texel readback build
+
+Run 013 (`out/console-logs/run013-486p/`) verified that the 864×486 render scale applied on physical Switch hardware, while interactive 3D gameplay remained around 5.8–5.96 FPS (median GPU 45.58 ms, render thread 29.19 ms) with a mostly black room and working checkpoint reload. CPU stack sampling showed the top thread (`?`, 57.0% CPU) was `uam` (`nv50_ir::Instruction::canCommuteDefSrc` / `canCommuteDefDef`) compiling shader variants at runtime because `pipeline_list.bin` (26 MB) had 244 corrupt/partial bytes after record 176, halting precompilation before later scenes.
+
+The next local build addresses the recovered cache, black-scene readback path, and tooling:
+- **Pipeline list recovery & self-healing:** `tools/recover_pipeline_list.py` extracted 7,556 unique validated RNPL v7 records from Run 013's `pipeline_list.bin`, allowing host `deko3d_variant_cache.py` to compile 3,946 missing stage variants (0 failed) into a 9,490-variant (`~70 MiB`) `deko3d_shaders.bin` cache. `renut_engine/gpu/render/pipeline.cpp` now truncates corrupt/partial tail bytes on load so future `pipeline_list.bin` appends cannot stall behind a partial record.
+- **Multi-texel `ResolveReadback` (Disrupt/Dunia tile grids):** `renut_engine/gpu/render/draw.cpp` now supports pooled multi-texel 2D colour resolve readbacks up to `watchdogs_resolve_readback_texels = 4096` (covering Ubisoft Disrupt/Dunia `R16G16_FLOAT` tile-culling/luminance grids as well as `1×1` float luminance), applying `TiledOffset2D`, guest endianness, the Xbox 360 `0xE0000000` `+0x1000` physical-view offset, `MarkStoreCardsAt`, and immediate seeding from the latest completed grid.
+- **Incremental `uam` batch compiler & diagnostics:** Added `tools/compile_shader_batch.py` (SHA-256 + `uam` fingerprint caching, bounded concurrency, per-shader timeouts, error-signature grouping, `manifest.jsonl`, `quarantine.txt`, `--only-failed`, and BDKC packing), `watchdogs_log_shader_misses` in `banjo_renut_deko3d.cpp` (enabled in `--diagnostic` staging), `tools/smoke_io_streaming.py`, and `tools/toolchain_manifest.py`.
+- **Verification:** Rebuilt `watchdogs.nro` cleanly (`0` warnings/errors), verified `patches/renut-disrupt-renderer.patch` reverse-apply, verified `tools/toolchain_manifest.py --require-artifacts` (`ready: true`), staged `out/console-ready/` and `out/console-diagnostic/` with the 9,490-variant cache, and passed a bounded 45-second isolated Ryujinx 1.3.3 check (`application_loaded: true`, zero guest faults, GPU device loss, or fence stalls). Physical Switch testing of this build is pending.
+
 ### Run 012 and next 486p build
 
 Run 012 (15:36–15:46 on November 30) still shows a mostly black interactive room, working HUD/mission actions and approximately 30 FPS menus. The renderer log reaches at least 786,432 register-based surface overrides; this count alone does not establish reallocations. CPU stacks and GPU timings are available locally. Eighteen runtime shader variants across eight vertex shaders exceeded the Switch compiler's 256 KiB guard. Host compilation produced a 4,534-entry cache with zero compiler failures; all 18 failed runtime keys are present in it.

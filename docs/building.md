@@ -93,6 +93,31 @@ The optional `--shader-cache` copies a local cache with the matching compiler ta
 
 ## Diagnostics
 
+Check host and Switch cross-compilation prerequisites (CMake, Ninja, devkitA64, libnx, deko3d, patched `uam`, and optional local artifacts) across macOS/Linux/Windows:
+
+```sh
+python3 tools/toolchain_manifest.py
+```
+
+Batch-compile all 13,964 optimized GLSL shaders through `uam` with SHA-256 incremental caching, bounded concurrency, per-shader timeouts, error-signature grouping, and quarantine tracking (`out/shader_build/manifest.jsonl`, `report.json`, `quarantine.txt`):
+
+```sh
+python3 tools/compile_shader_batch.py --jobs 6 --timeout 20 \
+  --merge-bdkc out/cache/deko3d_shaders-run013-recovered.bin \
+  --out-bdkc out/cache/deko3d_shaders-full.bin
+# Re-run only quarantined shaders after translator/uam fixes:
+python3 tools/compile_shader_batch.py --only-failed --jobs 4 --timeout 40
+```
+
+Recover intact RNPL v7 records from a truncated/corrupted `pipeline_list.bin` or inspect I/O streaming, GPU memory growth, shader cache misses, and physical allocation pressure from saved console logs:
+
+```sh
+python3 tools/recover_pipeline_list.py out/console-logs/run013-486p/pipeline_list.bin \
+  --glsl out/shader-deko3d/glsl_opt \
+  --output out/console-logs/run013-486p/pipeline_list-recovered.bin
+python3 tools/smoke_io_streaming.py out/console-logs/run013-486p
+```
+
 For a saved hardware run containing `watchdogs_*.log`, `deko3d.log` and optionally `rex_profile.log`, print a compact summary and check whether the current cache covers failed runtime variants:
 
 ```sh

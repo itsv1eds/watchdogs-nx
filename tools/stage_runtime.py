@@ -66,7 +66,7 @@ def main():
         config = destination / 'watchdogs.toml'
         text = config.read_text().replace('log_level = "off"', 'log_level = "info"')
         text = text.replace('switch_profile_stacks = false', 'switch_profile_stacks = true')
-        config.write_text(text + '\nrenut_gpu_profile = 10.0\nbanjo_renut_diag_gpu_shaders = true\n')
+        config.write_text(text + '\nrenut_gpu_profile = 10.0\nbanjo_renut_diag_gpu_shaders = true\nwatchdogs_log_shader_misses = true\n')
     if cache is not None:
         shutil.copy2(cache, destination / 'deko3d_shaders.bin')
     if not args.console:
