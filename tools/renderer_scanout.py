@@ -74,16 +74,25 @@ plume::RenderTextureViewDesc PresentTextureViewLocked(const HostTexture &texture
         text = head + tail
     elif relative == Path('backend/video.h'):
         old = '  uint32_t last_front_buffer = 0;'
-        text = replace_once(text, old, old + '\n  uint32_t last_front_buffer_fetch[6] = {};')
+        text = replace_once(text, old, old + '\n  uint32_t last_front_buffer_fetch[6] = {};\n  uint32_t last_front_buffer_rect[2] = {};')
     elif relative == Path('d3d/hooks/device.cpp'):
         text = replace_once(text, '      image = FrontBufferImageLocked(front_buffer);', '''      TextureFetch fetch{};
       for (u32 i = 0; i < 6; ++i) fetch.dword[i] = scanout_fetch[i];
       HostTexture *resolved = FindPresentTextureLocked(front_buffer, fetch);
-      image = resolved ? FrontBufferImageLocked(resolved->guest_va, &fetch) : PresentImage{};''')
+      image = resolved ? FrontBufferImageLocked(resolved->guest_va, &fetch) : PresentImage{};
+      if (resolved && image.texture && scanout_rect[0] && scanout_rect[1]) {
+        const uint32_t sw = std::min(image.width, resolved->scale.Size(scanout_rect[0]));
+        const uint32_t sh = std::min(image.height, resolved->scale.Size(scanout_rect[1]));
+        if (sw && sh) {
+          image.source_width = sw;
+          image.source_height = sh;
+        }
+      }''')
         text = replace_once(text, '''      if (image.texture)
         State().last_front_buffer = front_buffer;''', '''      if (image.texture) {
         State().last_front_buffer = resolved->guest_va;
         std::copy(scanout_fetch.begin(), scanout_fetch.end(), State().last_front_buffer_fetch);
+        std::copy(scanout_rect.begin(), scanout_rect.end(), State().last_front_buffer_rect);
       }''')
     elif relative == Path('backend/present.cpp'):
         text = replace_once(text, '''  PresentImage image =
@@ -91,8 +100,17 @@ plume::RenderTextureViewDesc PresentTextureViewLocked(const HostTexture &texture
   if (s.guest_ready && s.last_front_buffer) {
     TextureFetch fetch{};
     for (u32 i = 0; i < 6; ++i) fetch.dword[i] = s.last_front_buffer_fetch[i];
-    if (HostTexture *texture = FindPresentTextureLocked(s.last_front_buffer, fetch))
+    if (HostTexture *texture = FindPresentTextureLocked(s.last_front_buffer, fetch)) {
       image = FrontBufferImageLocked(texture->guest_va, &fetch);
+      if (image.texture && s.last_front_buffer_rect[0] && s.last_front_buffer_rect[1]) {
+        const uint32_t sw = std::min(image.width, texture->scale.Size(s.last_front_buffer_rect[0]));
+        const uint32_t sh = std::min(image.height, texture->scale.Size(s.last_front_buffer_rect[1]));
+        if (sw && sh) {
+          image.source_width = sw;
+          image.source_height = sh;
+        }
+      }
+    }
   }''')
         old = '  if (requested == c.served_render || !image || !image->texture || image->descriptor == kInvalidDescriptor)'
         text = replace_once(text, old, '''  static uint64_t traced_request = 0;

@@ -206,7 +206,15 @@ def main():
                      '  D3DDevice_RunCommandBuffer_hook(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);\n'
                      '}\n')
             signature = 'void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 /*parameters*/) {'
+            new_sig = 'void D3DDevice_Swap_hook(u32 device_va, u32 front_buffer, u32 parameters) {'
             copy = ('\n  std::array<u32, 6> scanout_fetch{};\n'
+                    '  std::array<u32, 2> scanout_rect{};\n'
+                    '  const u32 scaler_va = parameters ? parameters : (device_va ? device_va + 14044u : 0u);\n'
+                    '  if (const auto* sr = scaler_va ? GuestPtr<const be_u32>(scaler_va) : nullptr) {\n'
+                    '    const u32 x1 = u32(sr[0]), y1 = u32(sr[1]), x2 = u32(sr[2]), y2 = u32(sr[3]);\n'
+                    '    if (x1 == 0u && y1 == 0u && x2 >= 320u && x2 <= 1920u && y2 >= 240u && y2 <= 1080u)\n'
+                    '      scanout_rect = {x2, y2};\n'
+                    '  }\n'
                     '  const auto* front = GuestPtr<const d3d::BaseTexture>(front_buffer);\n'
                     '  if (front) {\n'
                     '    const TextureFetch fetch = TextureFetch::FromHeader(front->Format);\n'
@@ -217,9 +225,9 @@ def main():
                     '  }\n')
             if text.count(signature) != 1:
                 raise ValueError('Swap body not found')
-            text = text.replace(signature, signature + copy)
+            text = text.replace(signature, new_sig + copy)
             text = text.replace('render_thread::QueueFrame([front_buffer, swap_ordinal] {',
-                                'render_thread::QueueFrame([front_buffer, swap_ordinal, scanout_fetch] {')
+                                'render_thread::QueueFrame([front_buffer, swap_ordinal, scanout_fetch, scanout_rect] {')
             lookup = '      image = FrontBufferImageLocked(front_buffer);'
             trace = ('\n      static u32 scanout_logged = 0;\n'
                      '      static u32 scanout_miss_logged = 0;\n'
