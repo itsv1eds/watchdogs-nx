@@ -4,6 +4,18 @@ Last reviewed: **2026-11-30**. This page reports evidence from local development
 
 ## Latest hardware evidence and builds
 
+### Run 014 hardware analysis, 9,607-variant shader cache, and stream/barrier fixes
+
+Run 014 (`out/console-logs/run014/`) tested the multi-texel `ResolveReadback` + 9,490-variant cache build on physical Switch hardware with `Switch Frame Tap` active (`result=started`, `4,240 KiB` free system memory after disabling `emuiibo`, `lite-led`, `sys-con` and removing `SysDVR`):
+- **Two startup crashes isolated:** Both Atmosphere crash reports (`01796042422`, `01796042587`) symbolicated to `svcBreak ← dk::detail::RaiseError ← dkQueuePresentImage ← Deko3DSwapChain::present`, caused by `Switch Frame Tap` attaching/detaching the swapchain during game startup rather than a guest or renderer bug.
+- **Root cause of 5 FPS bottleneck isolated:** `watchdogs_014.log` showed `input -> swap = 195.1 ms` while `swap -> present = 5.9 ms` and Switch GPU load was only `3–8%`. Setting `banjo_renut_exact_streams = false` had disabled `FetchPoolCopy` (`banjo_renut_fetch_cache = 0 hits`) and `whole_buffers` (`3.2%`), forcing `ConvertVertices`/`memcpy` to copy **4,556.2 MB in 10 s (`455 MB/s`)** into the upload ring alongside `155,854` unmerged full barriers (`banjo_deko3d_barrier_merge = false`) and `202.7 ms/s` of artificial spin-wait sleeps (`switch_yield_backoff_us = 400`).
+- **Root cause of remaining dark 3D geometry isolated:** 9 runtime variants of four >256 KiB G-buffer vertex shaders (`vs_7EB2D923FBE49444`, `vs_3BE66DAE981A73BB`, `vs_6D68B98CEB58CB78`, `vs_84579CA351D3518E`) were skipped by the Switch OOM guard, dropping 3D geometry pipelines.
+- **Fixes & verification:**
+  - Compiled all 79 missing variants from Run 014 (`pipeline_list.bin` + `--runtime-log watchdogs_014.log`) on macOS with `0` failures into `out/cache/deko3d_shaders-run014.bin` (**9,607 variants**, `81.6 MiB`, `failed_keys_missing_from_cache: []` — 100% coverage of all 9 skipped G-buffer VS keys).
+  - Updated `app/watchdogs.toml` with `banjo_renut_exact_streams = true`, `banjo_deko3d_barrier_merge = true`, `switch_yield_backoff_us = 50`, and `switch_yield_backoff_after = 16`.
+  - Passed a bounded 300-second scripted playthrough in isolated Ryujinx 1.3.3 (`application_loaded: true`, `0` failed shaders, `0` GPU device loss, `0` fence stalls, `0` guest faults; `whole_buffers` rose to `29.4%` and `grid resolve readback` executed cleanly).
+  - Staged both `out/console-ready/switch/watchdogs-nx/` and `out/console-diagnostic/switch/watchdogs-nx/` with the updated config and 9,607-variant cache, ready for physical Switch verification.
+
 ### Run 013 (486p), pipeline list recovery, and multi-texel readback build
 
 Run 013 (`out/console-logs/run013-486p/`) verified that the 864×486 render scale applied on physical Switch hardware, while interactive 3D gameplay remained around 5.8–5.96 FPS (median GPU 45.58 ms, render thread 29.19 ms) with a mostly black room and working checkpoint reload. CPU stack sampling showed the top thread (`?`, 57.0% CPU) was `uam` (`nv50_ir::Instruction::canCommuteDefSrc` / `canCommuteDefDef`) compiling shader variants at runtime because `pipeline_list.bin` (26 MB) had 244 corrupt/partial bytes after record 176, halting precompilation before later scenes.
