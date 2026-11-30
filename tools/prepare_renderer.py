@@ -98,6 +98,14 @@ def main():
                 shutil.copy2(source, path)
             continue
         text = source.read_text()
+        if str(relative) == 'render/surfaces.cpp':
+            # The inherited menu detector names N&B's final-composite shader.
+            # Watch Dogs never hits it, so it otherwise ignores the configured
+            # render height and silently renders every frame at display size.
+            old = '    scale = g_frames_without_composite < kMenuFrames ? render_scale : display_scale;'
+            if text.count(old) != 1:
+                raise ValueError('Expected deko3d render-scale selection not found')
+            text = text.replace(old, '    scale = render_scale;  // Watch Dogs: honour the configured height in every scene')
         if relative.parts[0] == 'd3d':
             for name, address in layout['globals'].items():
                 pattern = r'(constexpr u32 ' + re.escape(name) + r'\s*=\s*)0x[0-9A-Fa-f]+'

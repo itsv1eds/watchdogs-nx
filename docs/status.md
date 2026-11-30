@@ -2,7 +2,15 @@
 
 Last reviewed: **2026-11-30**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
 
-## Latest hardware evidence: Run 011
+## Latest hardware evidence and builds
+
+### Run 012 and next 486p build
+
+Run 012 (15:36–15:46 on November 30) still shows a mostly black interactive room, working HUD/mission actions and approximately 30 FPS menus. The renderer log reaches at least 786,432 register-based surface overrides; this count alone does not establish reallocations. CPU stacks and GPU timings are available locally. Eighteen runtime shader variants across eight vertex shaders exceeded the Switch compiler's 256 KiB guard. Host compilation produced a 4,534-entry cache with zero compiler failures; all 18 failed runtime keys are present in it.
+
+At the user's request the next build targets 864×486 (the renderer's supported step nearest 480p) in handheld and docked modes, retaining 1280×720 scanout. The inherited N&B composite detector never selects the gameplay scale in Watch Dogs, so a Watch Dogs adaptation now applies the configured render height to every frame. Until the correct final composite is identified, menus/HUD may also be rendered at reduced resolution. Smaller post-process targets and shadow maps follow their existing rules. This reduces the main render pixel count to about 46% of 720p; it does not predict the resulting FPS or prove that the dark scene is fixed. The NRO builds successfully; a bounded 35-second emulator check reports `Internal heights: handheld 864x486, docked 864x486` and `Render resolution 864x486 (0.675x)`, with no detected guest fault or GPU device loss. The new NRO, diagnostic configuration and expanded shader cache were copied to the SD card and verified by SHA-256. Hardware performance and scene correctness remain pending.
+
+### Run 011
 
 Run 011 supersedes the optimistic follow-up expectations below. The user's captures show Aiden rendering in the menu background, while the interactive 3D room remains mostly black. The profiler contains 70 intervals, reaches at most 31.6 FPS, and has a median of 5.8 FPS among intervals below 15 FPS. These are mixed scenes and varying clocks, not a controlled benchmark. The existing unlock hook is linked in the NRO, but a 60 FPS menu is **not verified**.
 
