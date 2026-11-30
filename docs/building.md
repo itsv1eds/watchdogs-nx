@@ -63,7 +63,7 @@ bash tools/configure_switch.sh
 cmake --build out/switch --target watchdogs -j2
 ```
 
-The expected output is `out/switch/watchdogs.nro`. Compiling hundreds of generated translation units can take substantial time. The current source tree has not yet produced a verified gameplay run.
+The expected output is `out/switch/watchdogs.nro`. Compiling hundreds of generated translation units can take substantial time. Hardware runs reach interactive mission prompts, but correct 3D rendering and sustained playable frame rates remain unverified.
 
 The application loads this layout:
 
@@ -78,7 +78,18 @@ switch/watchdogs-nx/
     ...your remaining extracted files...
 ```
 
-Physical Switch operation still needs validation. The intended launch mode is homebrew title takeover with the full application memory budget.
+Physical Switch boot, menus, audio and interactive mission prompts have been tested using homebrew title takeover with the full application memory budget. Applet mode is not the supported launch path.
+
+For the existing local development cache, stage the normal or diagnostic folder explicitly:
+
+```sh
+python3 tools/stage_runtime.py --console --shader-cache out/cache/deko3d_shaders.bin
+python3 tools/stage_runtime.py --console --diagnostic --shader-cache out/cache/deko3d_shaders.bin
+```
+
+The normal folder is `out/console-ready/switch/watchdogs-nx/`; the separate diagnostic folder is `out/console-diagnostic/switch/watchdogs-nx/`. The latter enables info logs, CPU stack sampling and GPU timing/shader breakdowns every ten seconds. Profiling changes frame time; use it to diagnose a short repeatable scene, and compare performance using the normal configuration. Both folders need the matching extracted `game_root/` already on the SD card, or `--include-assets` when staging. No helper automatically writes to a mounted SD card.
+
+The optional `--shader-cache` copies a local cache with the matching compiler tag. It is game-derived data and must remain local. A fresh checkout does not include it; prepare variants using the dependency's `tools/deko3d_variant_cache.py` and the matching optimized GLSL/pipeline list. Large generic shaders may exceed the runtime compiler guard, so omitting this cache is not equivalent to the verified hardware setup.
 
 ## Diagnostics
 

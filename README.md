@@ -39,17 +39,17 @@ The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pi
 | Stable emulator memory test | Passed in ordinary Ryujinx 1.3.3 using an isolated profile |
 | Complete game executable | NRO built; intro, Russian startup notice and title screen captured in patched stable Ryujinx 1.3.3 |
 | Offline startup progression | Scripted A/X input reaches brightness calibration and the main menu |
-| Physical Switch boot, menu & audio | Verified on Switch hardware: stable menu (zero flicker, unlocked up to 60 FPS), working XMA2/Dare audio (`470/470` non-zero PCM buffers), full `1280×720` output, clean exit-to-menu |
-| 3D cutscenes & gameplay state | Verified booting into campaign intro and interactive mission sequences with zero crashes; 3D deferred lighting/stencil restore fixed and CPU/GPU optimization in progress |
+| Physical Switch boot, menu & audio | Verified on Switch hardware: stable menu (zero flicker, approximately 30 FPS in Run 011), working XMA2/Dare audio (`470/470` non-zero PCM buffers), full `1280×720` output, clean exit-to-menu |
+| 3D cutscenes & gameplay state | Campaign intro and interactive mission prompts reached; dark 3D rendering and ~5–7 FPS in Run 011 remain unresolved |
 | Saves, full campaign, Title Update 4 & DLC | Saves/campaign unverified; TU4 and DLC not integrated |
 
 A successful compiler check, memory probe or shader conversion is recorded separately from a successful game run. [Detailed status and limitations](docs/status.md).
 
 ## Verified startup output
 
-Native captures from the current NRO, losslessly compressed for this page. The title screen, brightness calibration and main menu are visually verified. Scripted A/X input skips the Ubisoft connection prompt; gameplay remains unverified. Testing currently uses the documented clip-distance fix on top of stable Ryujinx 1.3.3.
+The latest physical Switch capture below shows Aiden in the menu background (Run 011). The on-screen performance overlay is part of the original capture. Menus render, but the interactive 3D scene is still mostly black and runs at approximately 5–7 FPS. The earlier startup captures were taken in patched stable Ryujinx 1.3.3.
 
-![Watch Dogs main menu rendered by the port](docs/screenshots/main-menu.png)
+![Aiden in the menu background on physical Nintendo Switch, Run 011](docs/screenshots/aiden-switch.jpg)
 
 <details>
 <summary>Earlier startup captures</summary>
@@ -87,8 +87,8 @@ Continue with [the build guide](docs/building.md) to prepare your game files, bu
 
 ## What comes next
 
-- Verify the fixed `Fmt16_16_16_16_Edram` G-buffer + 8-bit EDRAM stencil restore and 60 FPS unlock on physical Switch hardware.
-- Profile and optimize 3D gameplay CPU/GPU frame time (currently ~5–11 FPS in heavy 3D scenes on Switch; menus run at 30–60 FPS).
+- Diagnose the persistent dark 3D scene and approximately 30 FPS menu ceiling confirmed by Run 011; validate the corrected packed-depth restore source selection on hardware.
+- Profile and optimize 3D gameplay CPU/GPU frame time (approximately 5–7 FPS in heavy 3D scenes in Run 011; menus remain around 30 FPS).
 - Validate save/load persistence and extended mission progression.
 - Integrate Title Update 4 and DLC with matching code generation.
 

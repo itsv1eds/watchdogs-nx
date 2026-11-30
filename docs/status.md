@@ -2,6 +2,16 @@
 
 Last reviewed: **2026-11-30**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
 
+## Latest hardware evidence: Run 011
+
+Run 011 supersedes the optimistic follow-up expectations below. The user's captures show Aiden rendering in the menu background, while the interactive 3D room remains mostly black. The profiler contains 70 intervals, reaches at most 31.6 FPS, and has a median of 5.8 FPS among intervals below 15 FPS. These are mixed scenes and varying clocks, not a controlled benchmark. The existing unlock hook is linked in the NRO, but a 60 FPS menu is **not verified**.
+
+The SDK profiler's draw/resolve counters remain zero because this renderer does not feed those SDK counters; that does not mean no draws occurred. Stack sampling was disabled. Use the separate diagnostic staging profile for renderer GPU timings, shader breakdowns and CPU stack samples.
+
+The next local build restricts packed depth/stencil restore sources to RGBA8/BGRA8. The previous patch incorrectly admitted RGBA16 UNORM/float G-buffers, while `depth_restore_ps` reconstructs a 32-bit word from four 8-bit channels and assumes the 32-bit EDRAM tile layout. Failed restores also no longer consume the source write before every required pipeline is available. These are code-level corrections; their effect on the black scene is awaiting hardware verification. The shader cache now includes 4,492 variants recovered from Run 011. Save/load, sustained mission playability and the remaining menu frame ceiling still need investigation.
+
+Local validation of this correction: the incremental Switch build succeeded; the renderer patch passes reverse-apply checking; source hygiene and whitespace checks passed. A bounded 120-second run in isolated patched stable Ryujinx 1.3.3 reached the title screen (fresh capture visually inspected), with no reported host shader exception, GPU device loss, guest fault or invalid memory access. The runner stopped the emulator at the timeout (exit 143); the normal user configuration stayed unchanged. This startup check did not exercise the black gameplay scene. Normal and diagnostic staging folders include matching NRO/cache hashes. The diagnostic NRO, configuration, GLSL package and 4,492-variant DKSH cache were then copied to the Switch SD card and read back with matching SHA-256 hashes. Previous NRO/configuration/cache and pipeline-list files were backed up locally; game assets and saves were preserved. The new hardware run is still pending.
+
 ## Completed checks
 
 - Generated 917 files, including 455 PowerPC recompilation translation units. No unresolved-branch diagnostics remained after the function-ownership fix.
@@ -45,7 +55,7 @@ The local follow-up script rebuilds incrementally, stages runtime files and perf
 ## Unverified and incomplete
 
 - Boot, menus, controller input (including HD Rumble and Switch face-button mapping), XMA2/Dare audio, 3D intro cutscenes, interactive mission triggers, and exit-to-menu are verified on physical Switch hardware.
-- Full 3D deferred lighting/stencil restoration and the 60 FPS cap unlock are implemented and awaiting the next physical Switch verification pass.
+- Run 011 did not verify full 3D deferred lighting/stencil restoration or a 60 FPS menu. The next restore-source correction still needs physical Switch verification.
 - 3D gameplay performance remains CPU/GPU-bound (~5–11 FPS in heavy 3D scenes on Switch prior to the G-buffer thrashing fix and async variant toggle; optimization is ongoing).
 - Save/load persistence across restarts and full campaign progression are not yet verified.
 - TU4 compatibility was checked against the base patch signature, but the update is not applied. DLC is not integrated.

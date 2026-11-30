@@ -24,11 +24,25 @@ def main():
                         help='Stage a clean Nintendo Switch SD card folder under out/console-ready/switch/watchdogs-nx')
     parser.add_argument('--include-assets', action='store_true',
                         help='With --console, also clone game_root/ into the console staging directory')
+    parser.add_argument('--diagnostic', action='store_true',
+                        help='Stage separately with renderer logs, GPU timing and CPU stack sampling')
+    parser.add_argument('--shader-cache', type=Path,
+                        help='Validated BDKC cache to copy alongside the NRO (game-derived, local only)')
     parser.add_argument('--capture-interval', type=int, default=20)
     parser.add_argument('--capture-max', type=int, default=30)
     args = parser.parse_args()
     destination = (ROOT / 'out/console-ready/switch/watchdogs-nx' if args.console
                    else ROOT / 'out/emulator/profile/sdcard/switch/watchdogs-nx')
+    if args.diagnostic:
+        if not args.console:
+            parser.error('--diagnostic requires --console; emulator profiling uses different clocks')
+        destination = ROOT / 'out/console-diagnostic/switch/watchdogs-nx'
+    cache = args.shader_cache
+    if cache is not None:
+        with cache.open('rb') as stream:
+            magic, version, tag = struct.unpack('<4sI16s', stream.read(24))
+        if magic != b'BDKC' or version != 1 or tag != b'uam110-sw8-bnx4\0':
+            raise SystemExit('Shader cache does not match this runtime compiler')
     assets = ROOT / 'out/game_base'
     expected = json.loads((ROOT / 'app/watchdogs_d3d_map.json').read_text())['game_xex_sha256']
     if not args.console or args.include_assets:
@@ -48,6 +62,13 @@ def main():
         dest_pkg.unlink()
     clone(package, dest_pkg)
     shutil.copy2(ROOT / 'app/watchdogs.toml', destination / 'watchdogs.toml')
+    if args.diagnostic:
+        config = destination / 'watchdogs.toml'
+        text = config.read_text().replace('log_level = "off"', 'log_level = "info"')
+        text = text.replace('switch_profile_stacks = false', 'switch_profile_stacks = true')
+        config.write_text(text + '\nrenut_gpu_profile = 10.0\nbanjo_renut_diag_gpu_shaders = true\n')
+    if cache is not None:
+        shutil.copy2(cache, destination / 'deko3d_shaders.bin')
     if not args.console:
         with (destination / 'watchdogs.toml').open('a') as stream:
             stream.write(f'\nnfsmw_captura_cada_s = {args.capture_interval}\nnfsmw_captura_max = {args.capture_max}\n')
@@ -59,6 +80,8 @@ def main():
                 raise SystemExit('Invalid NRO')
         shutil.copy2(nro, destination / 'watchdogs.nro')
     report = {'folder': str(destination), 'console': args.console,
+              'diagnostic': args.diagnostic,
+              'shader_cache_staged': cache is not None,
               'assets_staged': (not args.console) or args.include_assets,
               'shader_package': str(package.relative_to(ROOT)),
               'shaders': count, 'nro_staged': not args.assets_only,
