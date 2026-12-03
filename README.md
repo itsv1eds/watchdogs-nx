@@ -39,9 +39,9 @@ The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pi
 | Stable emulator memory test | Passed in ordinary Ryujinx 1.3.3 using an isolated profile |
 | Complete game executable | NRO built; intro, Russian startup notice and title screen captured in patched stable Ryujinx 1.3.3 |
 | Offline startup progression | Scripted A/X input reaches brightness calibration and the main menu |
-| Physical Switch boot, menu & audio | Verified on Switch hardware: stable menu (zero flicker, approximately 30 FPS in Run 011), working XMA2/Dare audio (`470/470` non-zero PCM buffers), full `1280×720` output, clean exit-to-menu |
-| 3D cutscenes & gameplay state | Campaign intro and interactive mission prompts reached; dark 3D rendering and ~5–7 FPS in Run 011 remain unresolved |
-| Saves, full campaign, Title Update 4 & DLC | Saves/campaign unverified; TU4 and DLC not integrated |
+| Physical Switch boot, menu & audio | Verified on Switch hardware: stable **60 FPS** main menu (Run 022–023), working XMA2/Dare audio (`470/470` non-zero PCM buffers), full `1280×720` output, clean exit-to-menu |
+| 3D cutscenes & gameplay state | **15–25.9 FPS** in 3D gameplay on Switch hardware (Run 022–023, up from ~5 FPS after `jc2nx` CPU optimizations + `store_cards` + 9,921-variant DKSH cache); root cause of dark 3D lighting isolated via Run 023 frame trace (`1200×720` HDR lighting targets vs `1152×648` resolve alias mismatch) |
+| Saves, full campaign, Title Update 4 & DLC | Save/load verified on Switch hardware; full campaign, TU4 and DLC remain unverified |
 
 A successful compiler check, memory probe or shader conversion is recorded separately from a successful game run. [Detailed status and limitations](docs/status.md).
 
@@ -87,9 +87,9 @@ Continue with [the build guide](docs/building.md) to prepare your game files, bu
 
 ## What comes next
 
-- Diagnose the persistent dark 3D scene and approximately 30 FPS menu ceiling confirmed by Run 011; validate the corrected packed-depth restore source selection on hardware.
-- Profile and optimize 3D gameplay CPU/GPU frame time (approximately 5–7 FPS in heavy 3D scenes in Run 011; menus remain around 30 FPS).
-- Validate save/load persistence and extended mission progression.
+- Fix the `ColorAliasesLocked` / `SyncColorViewLocked` pitch/dimension mismatch (`1200×720` 7e3 HDR deferred lighting targets vs `1152×648` resolve views) isolated by the Run 023 frame trace so the lit 3D world renders properly.
+- Push 3D gameplay from 15–25.9 FPS to a stable 25–30 FPS on Switch hardware (reduce dynamic stream range copies and remaining CPU frame time).
+- Validate extended campaign progression beyond the opening mission.
 - Integrate Title Update 4 and DLC with matching code generation.
 
 Verified screenshots, performance measurements and installation instructions will be added after the corresponding checks pass. Game-derived build outputs remain local.

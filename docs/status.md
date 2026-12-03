@@ -1,8 +1,21 @@
 # Development status
 
-Last reviewed: **2026-11-30**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
+Last reviewed: **2026-12-04**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
 
 ## Latest hardware evidence and builds
+
+### Runs 019–023: `jc2nx` CPU optimizations, `store_cards`, 9,921-variant cache, and 3D frame trace
+
+Physical Switch testing across Runs 019–023 verified major CPU/FPS gains and isolated the exact root cause of the dark 3D world:
+- **Performance breakthrough (5 FPS → 15–25.9 FPS gameplay, 60 FPS main menu):**
+  - Ported four Switch CPU optimizations from `Vasin228/jc2nx`: `REX_FPCR_ONE_MODE` (eliminating `msr fpcr` transitions across guest code), lockless `REX_CHECK_GLOBAL_LOCK` / `ENTER` / `LEAVE` across 2,455 CAS sites (`app/include/watchdogs_recomp_overrides.h`), native libnx `Mutex`/`CondVar` `fast_sync` (`app/include/fast_sync.h`, `app/src/fast_sync_switch.cpp`), `clock_no_scaling = true`, guest thread priority boost (`0x3B → 0x2D`), and `command_buffers.cpp` `p032` optimizations (`g_record_generation` + `first`-op skip).
+  - Fixed `banjo_renut_tags` fallback (`0.0% → 100.0%` hit rate, `0` unmarked chunks across ~198k ops/10 s) by covering inline `m_MaxAnisotropy` (`+0x2A70`, chunk 23) and `TilePredication` (`+0x2B34`, chunk 26).
+  - Enabled `store_cards` (`REX_CARD_VIEWS_ONLY` + `g_banjo_store_cards = true`, 455 generated files instrumented), lifting `whole_buffers` from `3.8%` to `56.0%` (`~212k` copies / `2.45–2.65 GB` per 10 s proven without hashing).
+  - Disabled unstable experimental `deko3d` flags (`banjo_deko3d_eager_kicks = false`, `banjo_deko3d_skin_once = false`, `banjo_deko3d_barrier_merge = true`) that triggered GPU fence timeouts in Runs 015–017.
+  - Precompiled all 314 new shader variants from Run 022 into a **9,921-variant** DKSH cache (`0` failed), cutting steady gameplay `input -> swap` from `195.1 ms` to `48.9–51.2 ms` and `swap -> present` to `19.4 ms` (`max 60.5 ms`, eliminating 1–3 s shader compile hitches).
+- **Exact root cause of dark 3D world isolated (Run 023 `[trace]`, `watchdogs_023.log:5154–5166`):**
+  - All 347 deferred lighting draws render into `1200×720` `R16G16B16A16_FLOAT` (`7e3`) targets (`FA0FC5A0` / `FA0FC3C0`), while the immediately following colour resolves read EDRAM through `1152×648` `R10G10B10A2_UNORM` views (`FA2CC180` / `FA2CC2D0`).
+  - Because `ColorAliasesLocked` requires identical target pitch/dimensions, `SyncColorViewLocked` returns no aliases for `FA2CC180` / `FA2CC2D0`, leaving untouched black `1152×648` surfaces to be resolved into the lit scene textures (`AF5777B0` / `AF5776F0`). Next step: allow `SyncColorViewLocked` to match same-EDRAM-base aliases whose guest dimensions/pitch enclose the resolve view (`1200×720` → `1152×648`).
 
 ### Cross-port X360 optimization pass (`FC4-NX` hw18/hw24 fixes + Switch performance profile)
 
