@@ -11,6 +11,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(REXGLUE_PLATFORM_SWITCH)
     # Match the proven devkitA64 settings of the base runtime.
     add_compile_options(-mearly-ra=none -mno-outline-atomics)
+    # Keep AArch64 FPCR flush mode on across all guest code (CG-13 / jc2nx no-fpcr):
+    # eliminates pipeline-serializing `msr fpcr` transitions (~41 cycles each on Cortex-A57).
+    add_compile_definitions(REX_FPCR_ONE_MODE)
     set(REXGLUE_OUTPUT_IN_BUILD ON CACHE BOOL "Keep SDK outputs in the build directory")
     set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -28,6 +31,9 @@ set(WATCHDOGS_SOURCES
     src/main.cpp
     src/cpu_status.cpp
 )
+if(REXGLUE_PLATFORM_SWITCH)
+    list(APPEND WATCHDOGS_SOURCES src/fast_sync_switch.cpp)
+endif()
 
 if(WIN32)
     add_executable(watchdogs WIN32 ${WATCHDOGS_SOURCES})
@@ -50,6 +56,17 @@ if(REXGLUE_PLATFORM_SWITCH)
 endif()
 
 if(REXGLUE_PLATFORM_SWITCH)
+    target_precompile_headers(watchdogs_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/watchdogs_recomp_overrides.h")
+    target_link_options(watchdogs PRIVATE
+        -Wl,--wrap=__imp__NtCreateEvent
+        -Wl,--wrap=__imp__NtCreateSemaphore
+        -Wl,--wrap=__imp__NtSetEvent
+        -Wl,--wrap=__imp__NtClearEvent
+        -Wl,--wrap=__imp__NtReleaseSemaphore
+        -Wl,--wrap=__imp__NtWaitForSingleObjectEx
+        -Wl,--wrap=__imp__NtWaitForMultipleObjectsEx
+        -Wl,--wrap=__imp__NtClose
+    )
     target_compile_definitions(rexcore PRIVATE REX_SWITCH_FALLBACK_EXE="/switch/watchdogs-nx/watchdogs.nro")
     target_compile_definitions(rexglue_switch_startup PRIVATE REX_SWITCH_CONFIG_BASENAME="watchdogs.toml")
     rexglue_switch_add_nro(watchdogs NAME "Watch Dogs" AUTHOR "itsv1eds" VERSION "0.0.1" ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")

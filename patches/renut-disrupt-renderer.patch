@@ -37,6 +37,106 @@ index 29bedd21..5873faa6 100644
            return false;
          }
          dksh.resize(it->second.second);
+diff --git a/app/src/renut_engine/gpu/d3d/d3d_native.h b/app/src/renut_engine/gpu/d3d/d3d_native.h
+index a588d870..0bf96cd2 100644
+--- a/app/src/renut_engine/gpu/d3d/d3d_native.h
++++ b/app/src/renut_engine/gpu/d3d/d3d_native.h
+@@ -79,7 +79,11 @@ constexpr uint64_t TouchBits(u32 offset, u32 size) {
+ // (word 3, bit 31 - n) is its chunks, its texture word and the stream words; any other tag the render state's chunks: the
+ // bool and integer constants and the register packets (0x2780-0x2A7F) and the private render state (0x2E00-0x2EFF; on
+ // title update 3 0x2E04-0x2F07, its CDevice 4 bytes longer from 0x2AC0 and 8 from 0x2E30).
+-constexpr uint64_t kStateTagChunks = TouchBits(0x2780, 0x300) | TouchBits(12240, 13120 - 12240);
++// Watch Dogs (XDK 21256): inline SetPredication / SetCommandBufferPredication writes
++// TilePredication (+0x2B34) and RunPredication (+0x2B38) with state tags set, so include
++// chunk 26 (+0x2B00-0x2B3F) in kStateTagChunks.
++constexpr uint64_t kStateTagChunks =
++    TouchBits(0x2780, 0x300) | TouchBits(0x2B34, 8) | TouchBits(12240, 13120 - 12240);
+ struct FetchTagTable {
+   uint64_t chunks[32];
+ };
+diff --git a/app/src/renut_engine/gpu/guest/command_buffers.cpp b/app/src/renut_engine/gpu/guest/command_buffers.cpp
+index e082b782..c437d254 100644
+--- a/app/src/renut_engine/gpu/guest/command_buffers.cpp
++++ b/app/src/renut_engine/gpu/guest/command_buffers.cpp
+@@ -2014,8 +2014,10 @@ Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
+     FlushDevicePending(device_va);
+     auto &slot = g_buffers[command_buffer];
+     if (!slot) {
++      // jc2nx p032: inserting a new command buffer key into g_buffers never invalidates
++      // existing HostCommandBuffer* pointers cached by other recording threads, so do not
++      // bump g_record_generation here (avoids cross-thread g_record_mutex stalls).
+       slot = NewBuffer();
+-      g_record_generation.fetch_add(1, std::memory_order_acq_rel);
+     }
+     found = slot.get();
+     found_set = &g_recording_devices[device_va];
+@@ -2068,33 +2070,45 @@ Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
+   uint64_t marked = kAllChunks;
+   const bool tracked = config.tags && native::TakeTouches(device_va, &marked);
+   const uint64_t setter_marked = marked;  // banjo-nx (2026-10-26): before the inline writes' tags (the census)
+-  marked |= tag_chunks;
++  // Watch Dogs (XDK 21256): inline SetSamplerState(MAXANISOTROPY) writes m_MaxAnisotropy (+0x2A70,
++  // chunk 23) without setting a dirty tag when the sampler is not anisotropic. Always check that
++  // single 64-byte chunk so banjo_renut_tags never falls back to comparing all 59 chunks.
++  marked |= tag_chunks | native::TouchBits(0x2A70, 26);
+   const bool from_marks = tracked && set.primed && fast_chunks && !g_tags_failed.load(std::memory_order_relaxed) &&
+                           banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != 21;
+   set.primed = tracked;
+   uint64_t changed;
+-  // banjo-nx (2026-10-28, per-draw night): the marked chunks' shadow lines asked for together (the device's lines the
+-  // game has just written; the shadow's were the compare's misses, 1.6 % of the recording threads in the d4 profile).
+-  if (from_marks) {
+-    for (uint64_t bits = marked & kAllChunks; bits; bits &= bits - 1)
+-      __builtin_prefetch(set.shadow + ChunkOffset(u32(std::countr_zero(bits))));
+-  }
+-  // banjo-nx (2026-10-26, Unleashed-style step 1): the mixed chunks' changed words, before the shadow takes them.
+-  u32 fields = MixedChunkFields(bytes, set.shadow, from_marks ? marked & kAllChunks : kAllChunks);
+-  if (from_marks) {
+-    changed = ChangedChunksMarked(bytes, set.shadow, marked & kAllChunks);
+-    if (check_period && ++set.unchecked >= check_period) {
+-      set.unchecked = 0;
+-      ++set.counts.checks;
+-      if (const uint64_t unmarked = DifferingChunks(bytes, set.shadow)) {
+-        NoteUnmarked(bytes, set.shadow, unmarked, kind, check_period == 1, tags);
+-        CopyChunks(bytes, set.shadow, unmarked);
+-        changed |= unmarked;
+-        fields |= WholeChunkFields(unmarked);  // banjo-nx (2026-10-26): as a whole (its words are gone)
++  u32 fields;
++  if (first) {
++    // jc2nx p032: the first op of a buffer always records kAllChunks / kFieldsAll; skip the
++    // 59-chunk NEON compare and MixedChunkFields scan and prime set.shadow in one pass.
++    CopyChunks(bytes, set.shadow, kAllChunks);
++    changed = kAllChunks;
++    fields = kFieldsAll;
++  } else {
++    // banjo-nx (2026-10-28, per-draw night): the marked chunks' shadow lines asked for together (the device's lines the
++    // game has just written; the shadow's were the compare's misses, 1.6 % of the recording threads in the d4 profile).
++    if (from_marks) {
++      for (uint64_t bits = marked & kAllChunks; bits; bits &= bits - 1)
++        __builtin_prefetch(set.shadow + ChunkOffset(u32(std::countr_zero(bits))));
++    }
++    // banjo-nx (2026-10-26, Unleashed-style step 1): the mixed chunks' changed words, before the shadow takes them.
++    fields = MixedChunkFields(bytes, set.shadow, from_marks ? marked & kAllChunks : kAllChunks);
++    if (from_marks) {
++      changed = ChangedChunksMarked(bytes, set.shadow, marked & kAllChunks);
++      if (check_period && ++set.unchecked >= check_period) {
++        set.unchecked = 0;
++        ++set.counts.checks;
++        if (const uint64_t unmarked = DifferingChunks(bytes, set.shadow)) {
++          NoteUnmarked(bytes, set.shadow, unmarked, kind, check_period == 1, tags);
++          CopyChunks(bytes, set.shadow, unmarked);
++          changed |= unmarked;
++          fields |= WholeChunkFields(unmarked);  // banjo-nx (2026-10-26): as a whole (its words are gone)
++        }
+       }
++    } else {
++      changed = fast_chunks ? ChangedChunks(bytes, set.shadow) : (ChangedChunksReference(bytes, set.shadow), kAllChunks);
+     }
+-  } else {
+-    changed = fast_chunks ? ChangedChunks(bytes, set.shadow) : (ChangedChunksReference(bytes, set.shadow), kAllChunks);
+   }
+   TagCounts &counts = set.counts;
+   static const bool census = REXCVAR_GET(banjo_renut_diag_fast_census);
 diff --git a/app/src/renut_engine/gpu/render/draw.cpp b/app/src/renut_engine/gpu/render/draw.cpp
 index a430cf0e..3135382a 100644
 --- a/app/src/renut_engine/gpu/render/draw.cpp
