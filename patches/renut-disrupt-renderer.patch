@@ -138,7 +138,7 @@ index e082b782..c437d254 100644
    TagCounts &counts = set.counts;
    static const bool census = REXCVAR_GET(banjo_renut_diag_fast_census);
 diff --git a/app/src/renut_engine/gpu/render/draw.cpp b/app/src/renut_engine/gpu/render/draw.cpp
-index a430cf0e..3135382a 100644
+index a430cf0e..6d7d06c2 100644
 --- a/app/src/renut_engine/gpu/render/draw.cpp
 +++ b/app/src/renut_engine/gpu/render/draw.cpp
 @@ -48,6 +48,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
@@ -945,7 +945,7 @@ index a430cf0e..3135382a 100644
  }
  
  // halo3-nx (2026-11-03): a resolve about to read 'surface', when another format's target over the same EDRAM view was drawn to
-@@ -15047,14 +15490,17 @@ void SyncColorViewLocked(HostSurface *surface) {
+@@ -15047,20 +15490,29 @@ void SyncColorViewLocked(HostSurface *surface) {
    ColorAliasesLocked(surface, aliases);
    HostSurface *latest = nullptr;
    for (HostSurface *alias : aliases) {
@@ -957,16 +957,30 @@ index a430cf0e..3135382a 100644
      return;
 -  constexpr u32 kFormat2_10_10_10_Float_Edram = 0x3F, kFormat2_10_10_10_As_16 = 0x36;
 +  constexpr u32 kFormat2_10_10_10_Float_Edram = 0x3F, kFormat2_10_10_10_As_16 = 0x36, kFormat2_10_10_10 = 0x07;
++  constexpr u32 kEdramColor2_10_10_10_Float = 3, kEdramColor2_10_10_10_Float_As16 = 12;
 +  const u32 surf_fmt = surface->format_word & 0x3F;
 +  const u32 latest_fmt = latest->format_word & 0x3F;
++  const u32 latest_edram_fmt = (latest->color_info_word >> 16) & 0xFu;
++  const bool latest_is_7e3 = latest_fmt == kFormat2_10_10_10_Float_Edram ||
++                             latest_edram_fmt == kEdramColor2_10_10_10_Float ||
++                             latest_edram_fmt == kEdramColor2_10_10_10_Float_As16;
    auto &s = State();
 -  if ((latest->format_word & 0x3F) != kFormat2_10_10_10_Float_Edram || (surface->format_word & 0x3F) != kFormat2_10_10_10_As_16 ||
-+  if (latest_fmt != kFormat2_10_10_10_Float_Edram ||
++  if (!latest_is_7e3 ||
 +      (surf_fmt != kFormat2_10_10_10_As_16 && surf_fmt != kFormat2_10_10_10) ||
        latest->samples != plume::RenderSampleCount::COUNT_1 || surface->samples != plume::RenderSampleCount::COUNT_1 ||
        !s.view_fp10_encode_ps) {
      static uint32_t logged = 0;
-@@ -15115,6 +15561,7 @@ void SyncColorViewLocked(HostSurface *surface) {
+     if (LogLimited(logged, 8))
+-      RGPU_WARN("Resolve through a view of format {:02X} of EDRAM last drawn as {:02X}: its pixels are not carried over",
+-                surface->format_word & 0x3F, latest->format_word & 0x3F);
++      RGPU_WARN("Resolve through a view of format {:02X} (edram {}) of EDRAM last drawn as {:02X} (edram {}): its pixels are not carried over",
++                surface->format_word & 0x3F, (surface->color_info_word >> 16) & 0xFu,
++                latest->format_word & 0x3F, latest_edram_fmt);
+     return;
+   }
+   // renut-ultimate: a resolve handed over in this target's image is drawn out first; the encode writes the image.
+@@ -15115,6 +15567,7 @@ void SyncColorViewLocked(HostSurface *surface) {
    surface->synced_writes = latest->writes;
    ++surface->writes;  // banjo-nx (banjo_renut_resolve_skip): it holds other pixels now
    surface->write_seq = ++g_surface_write_seq;  // sasrt-nx (port 29): the EDRAM depth restore's order
@@ -974,7 +988,7 @@ index a430cf0e..3135382a 100644
    g_blur_color_write_last = surface->write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
    // The draw path binds its own layout, pipeline, targets and viewport again.
    g_bound.framebuffer = nullptr;
-@@ -15421,12 +15868,20 @@ static uint64_t ResolveSignature(const HostSurface *surface, const ClearRect &sr
+@@ -15421,12 +15874,20 @@ static uint64_t ResolveSignature(const HostSurface *surface, const ClearRect &sr
  
  // blur-nx (2026-11-13, M-35): draw.h kResolveTargetWords.
  static_assert(d3d::kDeviceOffsetDepthStencil == d3d::kDeviceOffsetRenderTargets + 16);
@@ -997,7 +1011,7 @@ index a430cf0e..3135382a 100644
  }
  
  void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *source_rect,
-@@ -15458,7 +15913,9 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15458,7 +15919,9 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
    const u32 source = flags & 7;
    // blur-nx (2026-11-13, M-35): word 4 is the depth-stencil surface (kDeviceOffsetDepthStencil), as before.
    const u32 source_va = targets[source];
@@ -1008,7 +1022,7 @@ index a430cf0e..3135382a 100644
    // sasrt-nx (2026-11-09, sasrt_gpu_diag_profile_vs; the fourth round): with the shaders' breakdown, each resolve's own
    // label: its source's size and format, colour or depth, and whether it clears after.
    if (surface && banjo::renut_gpu::DiagGpuShadersOn() && SasrtProfileVsOn() && gpu_profile::Timed()) [[unlikely]] {
-@@ -15666,7 +16123,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15666,7 +16129,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
          // cannot scale): a single-sampled source straight from its view, a multisampled one through a staging image of its
          // own format (resolved whole by the API).
          uint32_t biased_slot = kInvalidDescriptor;
@@ -1017,7 +1031,7 @@ index a430cf0e..3135382a 100644
            if (!multisampled) {
              biased_slot = SurfaceSampleSlotLocked(surface);
              if (biased_slot != kInvalidDescriptor)
-@@ -15689,15 +16146,45 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15689,15 +16152,48 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                        surface->width, surface->height, exp_bias, exp_scale,
                        grid_alias || biased_slot != kInvalidDescriptor ? "" : ": not drawable here, copied without it");
          }
@@ -1040,8 +1054,11 @@ index a430cf0e..3135382a 100644
 +        };
 +        const u32 view_format = surface->format_word & 0x3Fu;
 +        const u32 dest_fetch = dest_format ? u32(dest_format->dword[1]) & 0x3Fu : 0u;
++        const u32 surf_edram_fmt = (surface->color_info_word >> 16) & 0xFu;
++        const bool written_is_7e3 =
++            surface->written_format == 63u || surf_edram_fmt == 3u || surf_edram_fmt == 12u;
 +        const bool bits_7e3 = REXCVAR_GET(banjo_renut_resolve_7e3_bits) &&
-+                              surface->written_format == 63u && (view_format == 7u || view_format == 54u) &&
++                              written_is_7e3 && (view_format == 7u || view_format == 54u) &&
 +                              (dest_fetch == 7u || dest_fetch == 54u) &&
 +                              surface->format == plume::RenderFormat::R16G16B16A16_FLOAT;
 +        if (bits_7e3 && !multisampled && slice == 0 && z == 0 && dest_level == 0 &&
@@ -1065,7 +1082,7 @@ index a430cf0e..3135382a 100644
          } else if (dest->host_format != surface->format) {
            // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): a destination kept in another format
            // (ResolveTarget): its part written by a draw that converts.
-@@ -15833,7 +16320,8 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15833,7 +16329,8 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                host_y, z, &box);
          }
          TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);

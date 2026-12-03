@@ -13,7 +13,8 @@ if(REXGLUE_PLATFORM_SWITCH)
     add_compile_options(-mearly-ra=none -mno-outline-atomics)
     # Keep AArch64 FPCR flush mode on across all guest code (CG-13 / jc2nx no-fpcr):
     # eliminates pipeline-serializing `msr fpcr` transitions (~41 cycles each on Cortex-A57).
-    add_compile_definitions(REX_FPCR_ONE_MODE)
+    # REX_CARD_VIEWS_ONLY keeps store-card marks scoped to GPU physical views (0xA0000000+ / 0x7F000000+).
+    add_compile_definitions(REX_FPCR_ONE_MODE REX_CARD_VIEWS_ONLY)
     set(REXGLUE_OUTPUT_IN_BUILD ON CACHE BOOL "Keep SDK outputs in the build directory")
     set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)

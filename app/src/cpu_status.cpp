@@ -17,4 +17,8 @@ void ForEachKey(void (*callback)(void*, const char*, bool), void* context) {
 
 }
 
+#if defined(__SWITCH__) && !defined(REX_STORE_CARDS_OFF)
+extern "C" const bool g_banjo_store_cards = true;
+#else
 extern "C" const bool g_banjo_store_cards = false;
+#endif
