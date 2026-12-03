@@ -38,7 +38,7 @@ index 29bedd21..5873faa6 100644
          }
          dksh.resize(it->second.second);
 diff --git a/app/src/renut_engine/gpu/render/draw.cpp b/app/src/renut_engine/gpu/render/draw.cpp
-index a430cf0e..d9dec475 100644
+index a430cf0e..3135382a 100644
 --- a/app/src/renut_engine/gpu/render/draw.cpp
 +++ b/app/src/renut_engine/gpu/render/draw.cpp
 @@ -48,6 +48,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
@@ -49,7 +49,16 @@ index a430cf0e..d9dec475 100644
  #include "renut_engine/gpu/render/textures.h"
  #include "renut_engine/gpu/render/vertex_format.h"
  #include "renut_engine/gpu/backend/video_internal.h"
-@@ -2153,12 +2154,12 @@ bool GatherTargetsWords(const u32 *words, Targets &t) {
+@@ -191,6 +192,8 @@ REXCVAR_DEFINE_BOOL(banjo_renut_mesh_objects, true, "Banjo/Enhancements",
+                     "resolves to (its streams' and index buffer's copies), found by one probe of what it is made of; "
+                     "every copy dropped retires the objects (pushed, not checked per draw). Exact. In-run A/B target 42")
+     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++REXCVAR_DEFINE_BOOL(banjo_renut_resolve_7e3_bits, true, "Banjo/Renut",
++                    "fc4-nx (2026-11-11, hw18): encode 7e3 bits when resolving a 2_10_10_10_FLOAT target through a fixed 2_10_10_10 view");
+ REXCVAR_DEFINE_BOOL(banjo_renut_fetch_cache, true, "Banjo/Enhancements",
+                     "Renut's renderer (2026-10-27, the copies): the guest buffers vertex shaders fetch by address "
+                     "(bone and instance data, about 3 MB a frame in the city, copied from guest memory at every kick "
+@@ -2153,12 +2156,12 @@ bool GatherTargetsWords(const u32 *words, Targets &t) {
      const u32 va = words[i];
      if (!va)
        break;
@@ -64,15 +73,16 @@ index a430cf0e..d9dec475 100644
    if (depth && depth->depth) {
      // rr6-nx (2026-11-02, rr6_depth_covers_colour): a colour target larger than the depth surface under it.
      if (t.color_count && depth->scale == t.colors[0]->scale &&
-@@ -2558,6 +2559,7 @@ void InheritEdramBeforeDrawLocked(const Targets &t, u32 color_mask, const u32 *b
+@@ -2558,6 +2561,8 @@ void InheritEdramBeforeDrawLocked(const Targets &t, u32 color_mask, const u32 *b
          RGPU_INFO("[renut] blur_renut_edram_inherit: {} copies so far", total);
        ++target->writes;  // banjo-nx (banjo_renut_resolve_skip): it holds other pixels now
        target->write_seq = ++g_surface_write_seq;
 +      target->written_channels = 0xFu;
++      target->written_format = target->format_word & 0x3Fu;
        g_blur_color_write_last = target->write_seq;
        target->blur_inherit_checked = g_blur_color_write_last;
        // The draw path binds its own layout, pipeline, targets and viewport again.
-@@ -10330,7 +10332,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
+@@ -10330,7 +10335,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
    // The targets gathered again (stage 2) when their words changed, a target was built, retired or rebound since
    // (the surface epoch), or the draw before's depth target was left out (DropSmallerDepth, which reads the depth
    // control) and the depth control may have changed.
@@ -81,7 +91,7 @@ index a430cf0e..d9dec475 100644
                                 (f.targets.depth_dropped && (fields & kFieldViewPackets));
    if (cfg.draw_log || cfg.census || banjo::renut_gpu::ResolveTraceOn() || g_dump_fetch)
      return FastMiss(kFastDiag);
-@@ -10519,7 +10521,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
+@@ -10519,7 +10524,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
    } else if (targets_changed) {
      if (!GatherTargets(device, gathered))
        return FastMiss(kFastFields);
@@ -90,15 +100,16 @@ index a430cf0e..d9dec475 100644
        DropSmallerDepth(device, gathered, vs->hash, device_ps ? device_ps->hash : 0);
    }
    const Targets &targets = targets_changed ? gathered : f.targets;
-@@ -11220,6 +11222,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
+@@ -11220,6 +11225,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
      if ((f.kp_hot.color_mask >> (4 * i)) & 0xF) {
        ++targets.colors[i]->writes;
        targets.colors[i]->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
 +      targets.colors[i]->written_channels |= (f.kp_hot.color_mask >> (4 * i)) & 0xFu;
++      targets.colors[i]->written_format = targets.colors[i]->format_word & 0x3Fu;
        targets.colors[i]->blur_draw_seq = g_surface_write_seq;  // blur-nx (2026-11-10, port 76; its key 216)
        g_blur_color_write_last = g_surface_write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
      }
-@@ -12254,7 +12257,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -12254,7 +12261,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    };
    // banjo-nx (2026-10-26, Unleashed-style step 1): the words compared only when the recording said they changed.
    if (targets_reuse_on && chain.seq && chain.seq == g_targets_reuse.seq + 1 &&
@@ -108,7 +119,7 @@ index a430cf0e..d9dec475 100644
      targets_reused = true;
      for (u32 i = 0; targets_reused && i <= d3d::kMaxRenderTargets; ++i) {
        u32 words[3];
-@@ -12304,7 +12308,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -12304,7 +12312,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    // as large as its smallest attachment, so it is left out when the draw neither tests nor writes depth or stencil
    // (RB_DEPTHCONTROL bits 0-1; with the Z test off the GPU writes no depth either): the emulator's draw logs of the HUD
    // show 00708734, 00700040 and 00700060 only.
@@ -117,15 +128,16 @@ index a430cf0e..d9dec475 100644
      DropSmallerDepth(device, targets, vs->hash, ps ? ps->hash : 0);
    // banjo-nx (2026-10-20, NOT exact, banjo_renut_fur_shells = N > 1, the user's call): the fur family's meshes are drawn
    // once a shell, shell by shell (each shell draws every part of the body: RenderDoc of Ryujinx shows the same four
-@@ -13284,6 +13288,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -13284,6 +13292,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
      if ((key.color_mask >> (4 * i)) & 0xF) {
        ++targets.colors[i]->writes;
        targets.colors[i]->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
 +      targets.colors[i]->written_channels |= (key.color_mask >> (4 * i)) & 0xFu;
++      targets.colors[i]->written_format = targets.colors[i]->format_word & 0x3Fu;
        targets.colors[i]->blur_draw_seq = g_surface_write_seq;  // blur-nx (2026-11-10, port 76; its key 216)
        g_blur_color_write_last = g_surface_write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
      }
-@@ -13369,23 +13374,353 @@ void ReleaseCacheCopiesLocked(uint32_t slot) {
+@@ -13369,23 +13379,353 @@ void ReleaseCacheCopiesLocked(uint32_t slot) {
  // small readback buffer after the resolve and written to its guest memory (big-endian, as the CPU's lfs reads it) when the
  // slot's fence is waited, a frame or two later, with the slot's memexport results: the game locks a texture of its ring a
  // frame behind.
@@ -482,7 +494,7 @@ index a430cf0e..d9dec475 100644
    std::vector<ResolveReadback> &list = g_resolve_readbacks[s.frame];
    if (list.size() >= kReadbackCount)
      return;
-@@ -13400,7 +13735,8 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
+@@ -13400,7 +13740,8 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
    // engine, from the texture as the resolve left it (in the read layout): a wait for the 3D engine and the L2 written back
    // for the CPU (Deko3DFlushL2) instead of the copy layout's full barriers on both sides of a copy-engine copy. The
    // same 32 bits land at the same place.
@@ -492,7 +504,7 @@ index a430cf0e..d9dec475 100644
        sasrt::gpu_round::On(sasrt::gpu_round::kTexelReadback)) {
      std::unique_ptr<plume::RenderDescriptorSet> &set = s.texel_readback_set[s.frame];
      if (!set || s.texel_readback_set_buffer[s.frame] != buffer) {
-@@ -13430,7 +13766,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
+@@ -13430,7 +13771,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
          sasrt::gpu_round::Count(sasrt::gpu_round::kFenceFlush);
        else
          plume::Deko3DFlushL2(cmd);
@@ -501,7 +513,7 @@ index a430cf0e..d9dec475 100644
        sasrt::gpu_round::Count(sasrt::gpu_round::kTexelReadback);
        g_bound.pipeline = nullptr;
        g_bound.framebuffer = nullptr;
-@@ -13441,14 +13777,15 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
+@@ -13441,14 +13782,15 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
    TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
    const plume::RenderBox box(0, 0, 1, 1);
    s.command_list->copyTextureRegion(
@@ -519,7 +531,7 @@ index a430cf0e..d9dec475 100644
    std::vector<ResolveReadback> &list = g_resolve_readbacks[slot];
    if (list.empty())
      return;
-@@ -13456,17 +13793,74 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
+@@ -13456,17 +13798,74 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
    const plume::RenderRange range(0, uint64_t(kReadbackStride) * kReadbackCount);
    if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
      for (const ResolveReadback &r : list) {
@@ -603,7 +615,7 @@ index a430cf0e..d9dec475 100644
        }
      }
      buffer->unmap();
-@@ -14197,7 +14591,9 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -14197,7 +14596,9 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
      return;
    // banjo-nx (2026-10-21, internal resolution): colour and depth targets of different scales (the HUD's UI target with
    // the scene's depth, the post-processing buffers at 1x with it) cleared one at a time, each at its own scale.
@@ -614,15 +626,25 @@ index a430cf0e..d9dec475 100644
      Targets colors = t;
      colors.depth = nullptr;
      if (flags & 0xF)
-@@ -14270,6 +14666,7 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -14270,6 +14671,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
      ++c->writes;  // banjo-nx (banjo_renut_resolve_skip)
      NoteSiblingClear(*c, host_rect);  // vivapinata-nx (2026-11-11, vivapinata_resolve_from_sibling)
      c->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
 +    c->written_channels = 0xFu;
++    c->written_format = c->format_word & 0x3Fu;
      g_blur_color_write_last = c->write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
      g_clears_whole += is_whole;
      if (repeat)
-@@ -14761,8 +15158,7 @@ bool ResolveFixed16Locked(HostSurface *surface, HostTexture *dest, const plume::
+@@ -14468,7 +14871,7 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
+ // blur-nx (2026-11-10, port 76; its keys 212 and 219): 'convert', a destination ResolveTarget kept in another format;
+ // 'color_scale', the resolve's exponent bias as 2^bias.
+ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
+-                     uint32_t host_y, bool convert = false, float color_scale = 1.0f);
++                     uint32_t host_y, bool convert = false, float color_scale = 1.0f, bool bits_7e3 = false);
+ // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): colour formats a converting draw writes and
+ // reads exactly (textures.cpp has the same list for ResolveTarget; R10G10B10A2_UNORM: port 75's 2_10_10_10).
+ static bool ConvertibleResolveFormat(plume::RenderFormat f) {
+@@ -14761,8 +15164,7 @@ bool ResolveFixed16Locked(HostSurface *surface, HostTexture *dest, const plume::
    return true;
  }
  
@@ -632,7 +654,7 @@ index a430cf0e..d9dec475 100644
  bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
    auto &s = State();
    // renut-ultimate: a resolve handed over in this target's image is drawn out first; the restore writes the image.
-@@ -14776,47 +15172,75 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
+@@ -14776,47 +15178,75 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
    }
    struct Entry {
      plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
@@ -738,7 +760,7 @@ index a430cf0e..d9dec475 100644
    plume::RenderCommandList *cmd = s.command_list;
    TransitionSurfaceLocked(color, plume::RenderTextureLayout::SHADER_READ);
    TransitionSurfaceLocked(depth, plume::RenderTextureLayout::DEPTH_WRITE);
-@@ -14825,25 +15249,35 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
+@@ -14825,25 +15255,35 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
    const uint32_t h = depth->scale.Size(std::min(depth->height, color->height));
    cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f));
    cmd->setScissors(plume::RenderRect(0, 0, int32_t(w), int32_t(h)));
@@ -786,7 +808,44 @@ index a430cf0e..d9dec475 100644
    ++depth->writes;
    depth->write_seq = ++g_surface_write_seq;
    // The draw path binds its own layout, pipeline, targets and viewport again.
-@@ -15047,14 +15481,17 @@ void SyncColorViewLocked(HostSurface *surface) {
+@@ -14954,7 +15394,8 @@ bool DrawSampleGridResolveLocked(HostSurface *grid, HostTexture *dest, const plu
+ // renut-ultimate (2026-11-13, sasrt-nx's sasrt_gpu_diag_resolve_split): 'split_surface', DrawResolveCopy's source with
+ // the split diagnostic on (its parts 1 and 2 are marked here, part 0 there); null for none (the staging sources).
+ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
+-                            uint32_t host_y, float color_scale, const HostSurface *split_surface = nullptr) {
++                            uint32_t host_y, float color_scale, const HostSurface *split_surface = nullptr,
++                            bool bits_7e3 = false) {
+   auto &s = State();
+   if (source_slot == kInvalidDescriptor || !s.resolve_copy_ps || !dest->texture || !dest->render_target)
+     return false;
+@@ -15004,6 +15445,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
+   push.translate[1] = float(rect.top - int32_t(host_y));
+   push.texture_index = source_slot;
+   push.sampler_index = kPointClampSamplerSlot;
++  push.param0 = bits_7e3 ? 7.0f : 0.0f;  // fc4-nx (banjo_renut_resolve_7e3_bits)
+   cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+   cmd->drawInstanced(3, 1, 0, 0);
+   if (split) [[unlikely]]
+@@ -15018,7 +15460,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
+ }
+ 
+ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
+-                     uint32_t host_y, bool convert, float color_scale) {
++                     uint32_t host_y, bool convert, float color_scale, bool bits_7e3) {
+   auto &s = State();
+   // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): 'convert', a destination kept in another
+   // format (ResolveTarget): the texel load gives the source's values, the target's format stores them.
+@@ -15035,7 +15477,8 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+   if (split) [[unlikely]]
+     gpu_profile::Mark(s, SasrtResolvePartLabel(surface, 0));
+   TransitionSurfaceLocked(surface, plume::RenderTextureLayout::SHADER_READ);
+-  return DrawCopyFromSlotLocked(source_slot, dest, rect, host_x, host_y, color_scale, split ? surface : nullptr);
++  return DrawCopyFromSlotLocked(source_slot, dest, rect, host_x, host_y, color_scale, split ? surface : nullptr,
++                                bits_7e3);
+ }
+ 
+ // halo3-nx (2026-11-03): a resolve about to read 'surface', when another format's target over the same EDRAM view was drawn to
+@@ -15047,14 +15490,17 @@ void SyncColorViewLocked(HostSurface *surface) {
    ColorAliasesLocked(surface, aliases);
    HostSurface *latest = nullptr;
    for (HostSurface *alias : aliases) {
@@ -807,7 +866,7 @@ index a430cf0e..d9dec475 100644
        latest->samples != plume::RenderSampleCount::COUNT_1 || surface->samples != plume::RenderSampleCount::COUNT_1 ||
        !s.view_fp10_encode_ps) {
      static uint32_t logged = 0;
-@@ -15115,6 +15552,7 @@ void SyncColorViewLocked(HostSurface *surface) {
+@@ -15115,6 +15561,7 @@ void SyncColorViewLocked(HostSurface *surface) {
    surface->synced_writes = latest->writes;
    ++surface->writes;  // banjo-nx (banjo_renut_resolve_skip): it holds other pixels now
    surface->write_seq = ++g_surface_write_seq;  // sasrt-nx (port 29): the EDRAM depth restore's order
@@ -815,7 +874,7 @@ index a430cf0e..d9dec475 100644
    g_blur_color_write_last = surface->write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
    // The draw path binds its own layout, pipeline, targets and viewport again.
    g_bound.framebuffer = nullptr;
-@@ -15421,12 +15859,20 @@ static uint64_t ResolveSignature(const HostSurface *surface, const ClearRect &sr
+@@ -15421,12 +15868,20 @@ static uint64_t ResolveSignature(const HostSurface *surface, const ClearRect &sr
  
  // blur-nx (2026-11-13, M-35): draw.h kResolveTargetWords.
  static_assert(d3d::kDeviceOffsetDepthStencil == d3d::kDeviceOffsetRenderTargets + 16);
@@ -838,7 +897,7 @@ index a430cf0e..d9dec475 100644
  }
  
  void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *source_rect,
-@@ -15458,7 +15904,9 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15458,7 +15913,9 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
    const u32 source = flags & 7;
    // blur-nx (2026-11-13, M-35): word 4 is the depth-stencil surface (kDeviceOffsetDepthStencil), as before.
    const u32 source_va = targets[source];
@@ -849,7 +908,7 @@ index a430cf0e..d9dec475 100644
    // sasrt-nx (2026-11-09, sasrt_gpu_diag_profile_vs; the fourth round): with the shaders' breakdown, each resolve's own
    // label: its source's size and format, colour or depth, and whether it clears after.
    if (surface && banjo::renut_gpu::DiagGpuShadersOn() && SasrtProfileVsOn() && gpu_profile::Timed()) [[unlikely]] {
-@@ -15666,7 +16114,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15666,7 +16123,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
          // cannot scale): a single-sampled source straight from its view, a multisampled one through a staging image of its
          // own format (resolved whole by the API).
          uint32_t biased_slot = kInvalidDescriptor;
@@ -858,10 +917,11 @@ index a430cf0e..d9dec475 100644
            if (!multisampled) {
              biased_slot = SurfaceSampleSlotLocked(surface);
              if (biased_slot != kInvalidDescriptor)
-@@ -15689,15 +16137,33 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15689,15 +16146,45 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                        surface->width, surface->height, exp_bias, exp_scale,
                        grid_alias || biased_slot != kInvalidDescriptor ? "" : ": not drawable here, copied without it");
          }
+-        if (grid_alias && DrawSampleGridResolveLocked(grid_alias, dest, rect, host_x, host_y, grid_x, 2u, exp_scale)) {
 +        auto draw_biased_subresource = [&]() -> bool {
 +          if (biased_slot == kInvalidDescriptor || (slice == 0 && z == 0 && dest_level == 0))
 +            return false;
@@ -878,7 +938,19 @@ index a430cf0e..d9dec475 100644
 +              plume::RenderTextureCopyLocation::Subresource(stage->texture.get()), host_x, host_y, z, &box);
 +          return true;
 +        };
-         if (grid_alias && DrawSampleGridResolveLocked(grid_alias, dest, rect, host_x, host_y, grid_x, 2u, exp_scale)) {
++        const u32 view_format = surface->format_word & 0x3Fu;
++        const u32 dest_fetch = dest_format ? u32(dest_format->dword[1]) & 0x3Fu : 0u;
++        const bool bits_7e3 = REXCVAR_GET(banjo_renut_resolve_7e3_bits) &&
++                              surface->written_format == 63u && (view_format == 7u || view_format == 54u) &&
++                              (dest_fetch == 7u || dest_fetch == 54u) &&
++                              surface->format == plume::RenderFormat::R16G16B16A16_FLOAT;
++        if (bits_7e3 && !multisampled && slice == 0 && z == 0 && dest_level == 0 &&
++            DrawResolveCopy(surface, dest, rect, host_x, host_y, true, exp_scale, true)) {
++          static uint32_t bits_logged = 0;
++          if (bits_logged++ < 4)
++            RGPU_INFO("[renut] resolve {:08X} -> {:08X}: 7e3 target through fixed 2_10_10_10 view encoded as 7e3 bits "
++                      "(banjo_renut_resolve_7e3_bits)", surface->guest_va, dest->guest_va);
++        } else if (grid_alias && DrawSampleGridResolveLocked(grid_alias, dest, rect, host_x, host_y, grid_x, 2u, exp_scale)) {
            static uint32_t logged = 0;
            if (logged++ < 4)
              RGPU_INFO("[renut] resolve of a {}x{} {}x view drawn from the {}x{} target of its sample grid "
@@ -893,7 +965,7 @@ index a430cf0e..d9dec475 100644
          } else if (dest->host_format != surface->format) {
            // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): a destination kept in another format
            // (ResolveTarget): its part written by a draw that converts.
-@@ -15833,7 +16299,8 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15833,7 +16320,8 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                host_y, z, &box);
          }
          TransitionTextureLocked(dest, plume::RenderTextureLayout::SHADER_READ);
@@ -916,6 +988,42 @@ index 1dd9966d..7f54d6c1 100644
  // blur-nx (2026-11-13, #55 of docs/cpu-near-exact-50-1113.md, exact): a clear reads of the device only the target words
  // above and the viewport's four floats (x, y, width, height at kClearViewportOffset: CDevice's, as D3D clamps a clear
  // to it). ClearTargetsLocked is the clear on those; ClearStateLocked reads them out of a whole state.
+diff --git a/app/src/renut_engine/gpu/render/graphics_options.cpp b/app/src/renut_engine/gpu/render/graphics_options.cpp
+index 6ce1cd22..e77ce346 100644
+--- a/app/src/renut_engine/gpu/render/graphics_options.cpp
++++ b/app/src/renut_engine/gpu/render/graphics_options.cpp
+@@ -95,6 +95,9 @@ REXCVAR_DEFINE_STRING(renut_anisotropic_filtering, "Game", "Nuts&Bolts/Graphics"
+                       "16x.")
+     .allowed({"Game", "2x", "4x", "8x", "16x"});
+ 
++REXCVAR_DEFINE_BOOL(banjo_renut_scale_by_pitch, true, "Banjo/Renut",
++                    "fc4-nx (2026-11-12, hw24): the post-processing-buffer size rule (1x) takes the wider of the "
++                    "surface's width and its pitch so stencil-marking targets with size 0 match scaled depth");
+ REXCVAR_DEFINE_STRING(renut_post_process_precision, "High", "Nuts&Bolts/Graphics",
+                       "Precision of the bloom, depth of field and SSAO buffers: Game keeps the "
+                       "console's 8 bits (faint glow shows as blobs sliding over dark areas), High "
+@@ -188,16 +191,19 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
+     return resolution;  // multisampled: the scene's
+   const u32 width = d3d::SurfaceWidth(desc.Size);
+   const u32 height = d3d::SurfaceHeight(desc.Size);
++  const u32 pitch = u32(desc.SurfaceInfo) & 0x3FFFu;
++  static const bool scale_by_pitch = REXCVAR_GET(banjo_renut_scale_by_pitch);
++  const u32 eff_width = scale_by_pitch ? std::max(width, pitch) : width;
+   if (IsShadowMap(desc, width, height))
+     return g_latched.shadow_follows_resolution ? resolution : g_latched.shadow_scale;
+   if (g_latched.full_ambient_occlusion && IsAmbientOcclusion(desc, width, height))
+     return resolution.Times(2);
+-  if (IsPostProcessBuffer(desc, width, height))
++  if (IsPostProcessBuffer(desc, eff_width, height))
+     return {};  // the console's
+   // banjo-nx (2026-10-21, package 36z2): a depth target of a quarter of the screen or less goes with the colour targets
+   // of that size (the post-processing buffers' rule, which takes colour only): a 128x128 one at 0.9x under its 128x128
+   // colour target at 1x cut its draws to 115x115 (console log of 36z: ten draws a frame).
+-  if (IsDeko3D() && d3d::IsDepthFormat(desc.Format) && width * 4 <= GuestScreenWidth() &&
++  if (IsDeko3D() && d3d::IsDepthFormat(desc.Format) && eff_width * 4 <= GuestScreenWidth() &&
+       height * 4 <= kGuestScreenHeight)
+     return {};
+   return resolution;
 diff --git a/app/src/renut_engine/gpu/render/pipeline.cpp b/app/src/renut_engine/gpu/render/pipeline.cpp
 index e73b2613..cc5121b6 100644
 --- a/app/src/renut_engine/gpu/render/pipeline.cpp
@@ -1137,18 +1245,19 @@ index da6567d8..2ca8f5da 100644
    // (the two scans below, found again when the table's epoch moved), then the same test of their write sequences. The
    // fast path asks for nearly every draw with depth bound (~430 calls a frame in Sonic Transformed's race).
 diff --git a/app/src/renut_engine/gpu/render/surfaces.h b/app/src/renut_engine/gpu/render/surfaces.h
-index 675607ee..5c445134 100644
+index 675607ee..a8b45466 100644
 --- a/app/src/renut_engine/gpu/render/surfaces.h
 +++ b/app/src/renut_engine/gpu/render/surfaces.h
-@@ -63,6 +63,7 @@ struct HostSurface {
+@@ -63,6 +63,8 @@ struct HostSurface {
    // the colour surface's write it was last restored from (RestoreDepthFromColorLocked).
    uint64_t write_seq = 0;
    uint64_t restored_from_seq = 0;
 +  u32 written_channels = 0;
++  u32 written_format = 0;  // fc4-nx (banjo_renut_resolve_7e3_bits): guest format (low 6 bits) last written
    // sasrt-nx (2026-11-09, sasrt_rt_restore_candidates; port 54): a depth target's colour targets over its EDRAM base and
    // pitch that could be its restore's source, as of the target table's epoch 'sasrt_candidates_epoch' (0: not found yet).
    std::vector<HostSurface *> sasrt_restore_candidates;
-@@ -213,6 +214,8 @@ HostSurface *DepthRestoreSourceLocked(const HostSurface *depth);
+@@ -213,6 +215,8 @@ HostSurface *DepthRestoreSourceLocked(const HostSurface *depth);
  // The host target for the D3DSurface at 'surface_va', created or rebuilt as
  // needed. nullptr for 0 or when the target cannot be created.
  HostSurface *GetHostSurfaceLocked(u32 surface_va);
@@ -1228,4 +1337,36 @@ index e7240255..2eb09344 100644
 +    }
      const uint depth24 = word >> 8;
      return g_Push.param0 != 0.0 ? DecodeFloat20e4(depth24) : float(depth24) * (1.0 / 16777215.0);
+ }
+diff --git a/app/src/renut_engine/gpu/shaders/host/resolve_copy_ps.hlsl b/app/src/renut_engine/gpu/shaders/host/resolve_copy_ps.hlsl
+index b9abe80d..a327bc99 100644
+--- a/app/src/renut_engine/gpu/shaders/host/resolve_copy_ps.hlsl
++++ b/app/src/renut_engine/gpu/shaders/host/resolve_copy_ps.hlsl
+@@ -5,10 +5,26 @@
+ // triangle; the scissor limits it to the resolved rect.
+ #include "utility.hlsli"
+ 
++// fc4-nx (2026-11-11, banjo_renut_resolve_7e3_bits): a float's 7e3 code (Xenos 2_10_10_10_FLOAT: 3-bit exponent biased
++// by 3, 7-bit mantissa, 0..31.875), rounded to nearest even.
++uint Float7e3(float value)
++{
++    const uint f32 = asuint(clamp(value, 0.0, 31.875));
++    const uint denormal = ((f32 & 0x7FFFFFu) | 0x800000u) >> min(125u - (f32 >> 23u), 24u);
++    const uint biased = f32 < 0x3E800000u ? denormal : f32 - (124u << 23u);
++    return ((biased + 0x7FFFu + ((biased >> 16u) & 1u)) >> 16u) & 0x3FFu;
++}
++
+ float4 main(float4 position : SV_Position) : SV_Target0
+ {
+     const int2 texel = int2(position.xy) + int2(g_Push.translate);
++    float4 color = g_Textures[NonUniformResourceIndex(g_Push.textureIndex)].Load(int3(texel, 0));
++    // fc4-nx (2026-11-11, banjo_renut_resolve_7e3_bits): param0 == 7, the source holds 7e3 values and the console
++    // resolves it through a fixed 2_10_10_10 view: each channel's 7e3 code read as 10-bit unorm, alpha as 2-bit.
++    if (g_Push.param0 == 7.0)
++        color = float4(float(Float7e3(color.r)), float(Float7e3(color.g)), float(Float7e3(color.b)),
++                       round(saturate(color.a) * 3.0)) / float4(1023.0, 1023.0, 1023.0, 3.0);
+     // blur-nx (2026-11-10, port 76; its key 219: blur_renut_resolve_exp_bias): scale.x is the resolve's colour scale,
+     // 2^exponent bias (1 without).
+-    return g_Textures[NonUniformResourceIndex(g_Push.textureIndex)].Load(int3(texel, 0)) * g_Push.scale.x;
++    return color * g_Push.scale.x;
  }
