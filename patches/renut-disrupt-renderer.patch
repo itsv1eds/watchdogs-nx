@@ -55,7 +55,7 @@ index a588d870..0bf96cd2 100644
    uint64_t chunks[32];
  };
 diff --git a/app/src/renut_engine/gpu/guest/command_buffers.cpp b/app/src/renut_engine/gpu/guest/command_buffers.cpp
-index e082b782..c437d254 100644
+index e082b782..80b31de1 100644
 --- a/app/src/renut_engine/gpu/guest/command_buffers.cpp
 +++ b/app/src/renut_engine/gpu/guest/command_buffers.cpp
 @@ -2014,8 +2014,10 @@ Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
@@ -70,15 +70,16 @@ index e082b782..c437d254 100644
      }
      found = slot.get();
      found_set = &g_recording_devices[device_va];
-@@ -2068,33 +2070,45 @@ Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
+@@ -2068,33 +2070,46 @@ Op *NewOp(u32 device_va, OpKind kind, HostCommandBuffer **out_buffer) {
    uint64_t marked = kAllChunks;
    const bool tracked = config.tags && native::TakeTouches(device_va, &marked);
    const uint64_t setter_marked = marked;  // banjo-nx (2026-10-26): before the inline writes' tags (the census)
 -  marked |= tag_chunks;
 +  // Watch Dogs (XDK 21256): inline SetSamplerState(MAXANISOTROPY) writes m_MaxAnisotropy (+0x2A70,
-+  // chunk 23) without setting a dirty tag when the sampler is not anisotropic. Always check that
-+  // single 64-byte chunk so banjo_renut_tags never falls back to comparing all 59 chunks.
-+  marked |= tag_chunks | native::TouchBits(0x2A70, 26);
++  // chunk 23) and inline SetPredication writes TilePredication (+0x2B34, chunk 26) without setting
++  // a dirty tag in some paths. Always check those two 64-byte chunks so banjo_renut_tags never
++  // falls back to comparing all 59 chunks.
++  marked |= tag_chunks | native::TouchBits(0x2A70, 26) | native::TouchBits(0x2B34, 8);
    const bool from_marks = tracked && set.primed && fast_chunks && !g_tags_failed.load(std::memory_order_relaxed) &&
                            banjo::renut_gpu::g_ab_off.load(std::memory_order_relaxed) != 21;
    set.primed = tracked;
