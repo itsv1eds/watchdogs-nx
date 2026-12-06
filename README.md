@@ -26,28 +26,28 @@ An experimental static recompilation port, powered by ReXGlue and a native deko3
 
 `watchdogs-nx` translates the Xbox 360 game's PowerPC executable to C++ with [ReXGlue](https://github.com/rexglue/rexglue-sdk), then compiles it for the Switch's ARM64 CPU. A Direct3D-level renderer adapts guest draw calls through reNut, plume and deko3d.
 
-The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pinned to a specific revision. The [Far Cry 4 NX](https://github.com/Steammaker212/FC4-NX) port also informed the allocator fix and shader registration approach. Dependencies retain their upstream licenses; see [Third-party notices](THIRD_PARTY.md).
+The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pinned to a specific revision. The [Far Cry 4 NX](https://github.com/Steammaker212/FC4-NX) port informed the allocator fix, shader registration, and Disrupt/Dunia renderer fixes, and [jc2nx](https://github.com/Vasin228/jc2nx) informed the Switch CPU optimizations. Dependencies retain their upstream licenses; see [Third-party notices](THIRD_PARTY.md).
 
 ## Current progress
 
 | Area | Verified state |
 | --- | --- |
-| PowerPC code generation | Completed; 455 generated C++ translation units |
+| PowerPC code generation | Completed; 455 generated C++ translation units (instrumented with `store_cards` / `REX_CARD_VIEWS_ONLY`) |
 | Graphics integration | Renderer library compiled; 289 hooks registered |
-| Game shaders | 13,964 containers converted to deko3d SPIR-V and GLSL; external package built |
+| Game shaders | 13,964 containers converted to deko3d SPIR-V and GLSL; external package built; 10,013 runtime DKSH variants precompiled locally |
 | Default shader compilation | 32 representative shaders compiled to DKSH with uam |
 | Stable emulator memory test | Passed in ordinary Ryujinx 1.3.3 using an isolated profile |
 | Complete game executable | NRO built; intro, Russian startup notice and title screen captured in patched stable Ryujinx 1.3.3 |
 | Offline startup progression | Scripted A/X input reaches brightness calibration and the main menu |
-| Physical Switch boot, menu & audio | Verified on Switch hardware: stable **60 FPS** main menu (Run 022–023), working XMA2/Dare audio (`470/470` non-zero PCM buffers), full `1280×720` output, clean exit-to-menu |
-| 3D cutscenes & gameplay state | **15–25.9 FPS** in 3D gameplay on Switch hardware (Run 022–023, up from ~5 FPS after `jc2nx` CPU optimizations + `store_cards` + 9,921-variant DKSH cache); root cause of dark 3D lighting isolated via Run 023 frame trace (`1200×720` HDR lighting targets vs `1152×648` resolve alias mismatch) |
+| Physical Switch boot, menu & audio | Verified on Switch hardware: stable **60 FPS** main menu (Runs 022–027), working XMA2/Dare audio (`470/470` non-zero PCM buffers), full `1280×720` output, clean exit-to-menu |
+| 3D cutscenes & gameplay state | **19.7–26.5 FPS** in 3D gameplay on Switch hardware (Runs 026–027, up from ~5 FPS via `jc2nx` CPU optimizations + `store_cards` + 10,013-variant DKSH cache, `0` crashes); Hacker Vision / security camera 3D geometry renders clearly, while normal 3D lighting/SSAO/exposure/mip-chain and font-target fixes (`5d3bec5`) are staged for Run 028 hardware verification |
 | Saves, full campaign, Title Update 4 & DLC | Save/load verified on Switch hardware; full campaign, TU4 and DLC remain unverified |
 
 A successful compiler check, memory probe or shader conversion is recorded separately from a successful game run. [Detailed status and limitations](docs/status.md).
 
 ## Verified startup output
 
-The latest physical Switch capture below shows Aiden in the menu background (Run 011). The on-screen performance overlay is part of the original capture. Menus render, but the interactive 3D scene is still mostly black and runs at approximately 5–7 FPS. The earlier startup captures were taken in patched stable Ryujinx 1.3.3.
+The physical Switch capture below is an earlier baseline showing Aiden in the menu background (Run 011, when 3D ran at ~5–7 FPS; current builds reach **60 FPS** in menus and **19.7–26.5 FPS** in 3D gameplay). The on-screen performance overlay is part of the original capture. Earlier startup captures were taken in patched stable Ryujinx 1.3.3.
 
 ![Aiden in the menu background on physical Nintendo Switch, Run 011](docs/screenshots/aiden-switch.jpg)
 
@@ -87,8 +87,8 @@ Continue with [the build guide](docs/building.md) to prepare your game files, bu
 
 ## What comes next
 
-- Fix the `ColorAliasesLocked` / `SyncColorViewLocked` pitch/dimension mismatch (`1200×720` 7e3 HDR deferred lighting targets vs `1152×648` resolve views) isolated by the Run 023 frame trace so the lit 3D world renders properly.
-- Push 3D gameplay from 15–25.9 FPS to a stable 25–30 FPS on Switch hardware (reduce dynamic stream range copies and remaining CPU frame time).
+- Hardware-verify the Run 028 3D rendering overhaul (`5d3bec5`: tiled `R8 → RGBA8` GPU SSAO reinterpretation, `2D strip → Stacked 2D Array` copy, page-keyed resolve slots, full guest mip-chain resolves, `Fmt16_16_16_16_Expand` (`format 29`) `1×1` auto-exposure readback, and raw-pitch `TargetKey` + scoped `ColorSyncAliasesLocked` for loading-screen fonts).
+- Push 3D gameplay from 19.7–26.5 FPS to a stable 25–30 FPS on Switch hardware.
 - Validate extended campaign progression beyond the opening mission.
 - Integrate Title Update 4 and DLC with matching code generation.
 
@@ -96,6 +96,6 @@ Verified screenshots, performance measurements and installation instructions wil
 
 ## Credits
 
-This project builds on ReXGlue/Xenia, reNut, plume, deko3d, uam, devkitPro and libnx, and the work behind rehatched-nx, renut-nx, sa2-nx, FC4-NX and related Switch recompilation ports. See [Third-party notices](THIRD_PARTY.md) for attribution and license boundaries.
+This project builds on ReXGlue/Xenia, reNut, plume, deko3d, uam, devkitPro and libnx, and the work behind rehatched-nx, renut-nx, sa2-nx, FC4-NX, jc2nx and related Switch recompilation ports. See [Third-party notices](THIRD_PARTY.md) for attribution and license boundaries.
 
 Port glue and tools are GPL-3.0. The SDK patch follows the SDK's BSD-3-Clause license; the shader translator patch follows XenosRecomp's MIT license. Watch Dogs is a Ubisoft trademark. This is an independent project, unaffiliated with Ubisoft, Microsoft or Nintendo.

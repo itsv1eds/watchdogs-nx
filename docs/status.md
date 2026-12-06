@@ -1,8 +1,26 @@
 # Development status
 
-Last reviewed: **2026-12-04**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
+Last reviewed: **2026-12-07**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
 
 ## Latest hardware evidence and builds
+
+### Runs 024–027 & Run 028 3D rendering overhaul (2026-12-07)
+
+Physical Switch testing across Runs 024–027 confirmed steady performance (**19.7–26.5 FPS** in 3D gameplay, **60 FPS** in menus, `whole_buffers = 61–78%`, `banjo_renut_tags = 100.0%`, `0` crashes, `10,013`-variant DKSH cache) and clear 3D stadium geometry in Hacker Vision / security camera views, while normal 3D gameplay remained mostly dark and Run 027's global `TargetKey` tile-column normalization (`8b9573a`) caused loading-screen font glyph corruption (`shot_027.jpg`).
+
+A full end-to-end 3D pipeline audit against the Run 023 frame traces and Run 027 logs isolated six concrete rendering defects, all fixed in `5d3bec5` and staged for Run 028 hardware verification:
+- **GPU resolve aliasing (`R8 → RGBA8` SSAO & `2D strip → Stacked 2D Array`) + page-keyed resolve slots (`textures.cpp`, `resolve_copy_ps.hlsl`, `draw.cpp`):**
+  - Watch Dogs resolves half-res SSAO into `640×336 R8` (`AF5779F0` / `AF1DA0F0`) and immediately samples the same physical memory (`0x10ACC000` / `0x10CC4000`) as `160×336 RGBA8` (`FAFCF1F0` / `FAFCF260`) for its bilateral blur (`144×324`). Previously `ResolvedAlias` rejected the layout change and uploaded zeroed guest RAM every frame, collapsing SSAO to `0.0` and darkening ambient/diffuse lighting. Added an exact O(1) GPU tiled `R8 → RGBA8` reinterpretation pass (`param0 == 8.0` in `resolve_copy_ps.hlsl`, using float reciprocal for `uam` compatibility).
+  - Added GPU slice copying for `120×2176` 2D resolves (`F90ADD60` / `F90ADE08`) sampled as `120×120×17` stacked 2D arrays (matching host format and monotonic `g_resolve_seq`).
+  - Ported `FC4-NX`'s page-keyed resolve retention (`banjo_renut_resolve_any_size`, `banjo_renut_resolve_format_slots`, `banjo_renut_depth_words_supersede`, `ReleaseStaleResolvePagesLocked`) so ring-allocated headers (`FB12BCC8`, `FACFEE70`) reused across physical pages do not destroy live GPU-written resolve textures.
+- **Full guest mip-chain allocation and subresource resolves (`textures.cpp`, `draw.cpp`):**
+  - Watch Dogs issues 18 nonzero-mip resolves per frame (`F9ECE5E8` levels `0..7`, `F9ECE620` levels `0..3`, `F91D10A0` levels `0..8`), but `Create()` forced `mip_levels = 1` for all render targets and `DrawResolveCopy` / `copyTextureRegion` overwrote mip 0. Resolve targets now allocate full guest mip chains (preserving existing levels on growth), clamp/validate `dest_level`, and copy/stage into the exact `(dest_level, slice)` subresource (including MSAA mip > 0).
+- **`1×1` auto-exposure luminance readback (`format 29`) & grid cache key (`draw.cpp`, `format.cpp`):**
+  - Fixed the enum confusion between `Fmt16_16_16_16_Expand` (`29`, 4×FP16, 8 bytes) and `Fmt32_32_Float` (`37`, 2×FP32, 8 bytes): Watch Dogs' `1×1` scene luminance target (`F90ADE40`, guest format 29, host `R16G16B16A16_FLOAT`) was previously rejected by `ReadbackGuestBytes`. Added full packing and guest endianness for formats `27–32` and `36–38`, mapped `Fmt16*_Expand` to half-float in `format.cpp`, and keyed `GridReadbackKey` by `(base_page, x, y, w, h, formats)`.
+- **Loading-screen font fix & EDRAM alias scoping (`surfaces.cpp`, `surfaces.h`, `draw.cpp`):**
+  - Reverted global `TargetKey` tile-column normalization back to raw pitch (eliminating small font-target collisions and restoring `SampleGridAliasLocked`), fixed 64-bit EDRAM tile rounding in `EdramSpanOf` (`2 * ceil(pitch * samples_x / 80)`), scoped `1152 ↔ 1200` matching strictly to `ColorSyncAliasesLocked` with `synced_generation` tracking, enforced unconditional `layout_differs` pitch/MSAA checks across all MRTs (`0..3`) and companion clears in `GetHostSurfaceRegsLocked`, and restricted `RestoreDepthFromColorLocked`'s stencil clear to the restored rectangle.
+- **Deko3d barrier stability (`app/watchdogs.toml`):** Disabled `banjo_deko3d_barrier_merge = false` (matching `FC4-NX`'s verified Switch default).
+- **Verification & staging:** Built `resolve_copy_ps.hlsl` (`spirv` + `deko3d`) and `watchdogs.nro` with `0` warnings/errors, verified `patches/renut-disrupt-renderer.patch` reverse-apply and `tools/check_public_tree.py`, precompiled `10,013` DKSH variants (`out/cache/deko3d_shaders-run027.bin`, `0` failed), and staged/deployed Run 028 to Switch SD with SHA-256 verification. Hardware Run 028 results are pending.
 
 ### Runs 019–023: `jc2nx` CPU optimizations, `store_cards`, 9,921-variant cache, and 3D frame trace
 
@@ -111,13 +129,12 @@ The local follow-up script rebuilds incrementally, stages runtime files and perf
 
 ## Unverified and incomplete
 
-- Boot, menus, controller input (including HD Rumble and Switch face-button mapping), XMA2/Dare audio, 3D intro cutscenes, interactive mission triggers, and exit-to-menu are verified on physical Switch hardware.
-- Run 011 did not verify full 3D deferred lighting/stencil restoration or a 60 FPS menu. The next restore-source correction still needs physical Switch verification.
-- 3D gameplay performance remains CPU/GPU-bound (~5–11 FPS in heavy 3D scenes on Switch prior to the G-buffer thrashing fix and async variant toggle; optimization is ongoing).
-- Save/load persistence across restarts and full campaign progression are not yet verified.
+- Boot, **60 FPS** menus, controller input (including HD Rumble and Switch face-button mapping), XMA2/Dare audio, 3D intro cutscenes, interactive mission triggers, save/load, and exit-to-menu are verified on physical Switch hardware (`0` crashes across Runs 019–027).
+- 3D gameplay currently reaches **19.7–26.5 FPS** on physical Switch hardware with clear 3D geometry in Hacker Vision / security camera views; normal 3D lighting/SSAO/exposure/mip-chain rendering and the loading-screen font fix (`5d3bec5`) are awaiting Run 028 hardware verification.
+- Sustained 25–30 FPS 3D gameplay optimization and extended campaign progression beyond the opening mission remain in progress.
 - TU4 compatibility was checked against the base patch signature, but the update is not applied. DLC is not integrated.
 - Six reference handlers remain unregistered: display-mode query, DrawVerticesUP, volume-texture level query, vertex/pixel shader creators and vertex-declaration query. A missing match does not prove a function is absent; runtime usage still needs investigation.
-- The complete shader set has not been compiled through every uam specialization.
+- The complete shader set has not been compiled through every uam specialization (`10,013` runtime variants are precompiled locally).
 - Fresh-clone reproduction of the entire workflow has not been completed.
 
-Startup screenshots are included; there are no gameplay screenshots or playable binary releases at this stage. Source-check CI only validates repository/script hygiene; it does not build or run the proprietary game.
+Startup screenshots and an earlier Run 011 Switch menu capture are included; there are no playable binary releases at this stage. Source-check CI only validates repository/script hygiene; it does not build or run the proprietary game.
