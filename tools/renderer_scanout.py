@@ -17,6 +17,11 @@ plume::RenderTextureViewDesc PresentTextureViewLocked(const HostTexture &texture
 ''')
     elif relative == Path('render/textures.cpp'):
         old = '''HostTexture *FindHostTextureLocked(u32 texture_va) {
+  if (auto p = g_header_page_slot.find(texture_va); p != g_header_page_slot.end()) {
+    auto pit = g_textures.find(p->second);
+    if (pit != g_textures.end() && pit->second && pit->second->texture)
+      return pit->second.get();
+  }
   auto it = g_textures.find(texture_va);
   return it != g_textures.end() ? it->second.get() : nullptr;
 }'''
