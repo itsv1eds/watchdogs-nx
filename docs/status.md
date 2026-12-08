@@ -1,8 +1,18 @@
 # Development status
 
-Last reviewed: **2026-12-07**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
+Last reviewed: **2026-12-08**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
 
 ## Latest hardware evidence and builds
+
+### Runs 028–035: GPU pixel probes, SSAO `R8 ↔ RGBA8` bidirectional aliasing, and `F3NX` backports (2026-12-08)
+
+Physical Switch GPU readback probes across Runs 028–034 confirmed that the G-buffer (`AF577870`/`AF5779F0`/`AF577930`), half-res indirect lighting (`AF1D8530`), EDRAM depth+stencil restore, and the main deferred lighting pass (`PS 40F2DAEB7772493E`) all produce valid non-zero HDR lighting (`after40F2_c0 FA0FC5A0 = (0.0475, 0.0349, 0.0345)` in the 3D stadium), while a subsequent pass wiped `FA0FC5A0`/`FA2AC2D0` to `(0.0000, 0.0000, 0.0000)` before `SyncColorViewLocked` (leaving the stadium sky bright in `v1_05.jpg` while 3D geometry stayed black).
+
+Root-cause isolation and fixes deployed in Run 035:
+- **Forward `R8 → RGBA8` alpha-channel fix (Run 033):** `AF1D98B0` (`640×336 Fmt8` / `D3DFMT_A8`, stored in `R16G16B16A16_UNORM`) held SSAO in `.a` (`0.70–1.00`) while `.r = 0.0000`. Switching `ReinterpretR8ToRgba8Locked` to `RawViewSlotLocked` + `.a` immediately restored blurred SSAO (`160×336 RGBA8`) from `0.0000` to `0.73–1.00`.
+- **Reverse `RGBA8 → R8` GPU alias & `AlphaBackedFmt8` swizzle (Run 035):** Added exact O(1) GPU tiled `RGBA8 → R8` reinterpretation (`resolve_copy_ps.hlsl` `param0 == 9.0`, `ReinterpretRgba8ToR8Locked`, `Rgba8ToR8ResolveSource`, `newer_rgba8_for_r8`) and fixed `SwizzleMapping` for `D3DFMT_A8` (`swz 0x124`) stored in 4-channel host formats so `PS 64B0C40B64621810` (fog + SSAO composite) no longer multiplies the lit 3D scene by `0.0000`.
+- **Backports from `YottaImoto/F3NX` (Port 553):** Ported two-component `RGGG` swizzle (`BC5`/DXN, `R8G8`, `R16G16`), `DXT3A`/`CTX1` `bs = 1`, and `Fmt16*_Expand` → `SNORM`/`UNORM`, plus `GetHostSurfaceRegsLocked` `fallback_h = 336` and exponent-bias staleness checks.
+- **Verification:** Run 035 built cleanly (`0` warnings/errors) and deployed to Switch SD with SHA-256 verification. Hardware Run 035 results are pending.
 
 ### Runs 024–027 & Run 028 3D rendering overhaul (2026-12-07)
 

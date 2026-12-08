@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — 2026-12-08
+
+Physical Switch 3D lighting & SSAO pipeline fixes + `YottaImoto/F3NX` (Port 553) backports (Runs 028–035):
+
+- **SSAO `R8 ↔ RGBA8` bidirectional GPU aliasing & `AlphaBackedFmt8` swizzle (`resolve_copy_ps.hlsl`, `draw.cpp`, `textures.cpp`):**
+  - Fixed `R8 → RGBA8` (`param0 == 8.0`) to sample via `RawViewSlotLocked` from `.a` for 4-channel `Fmt8` (`D3DFMT_A8`, `swz 0x124`) resolve destinations (`AF1D98B0`), restoring blurred SSAO (`160×336 RGBA8`) from `0.0000` to `0.73–1.00`.
+  - Added exact O(1) reverse GPU tiled `RGBA8 → R8` reinterpretation (`param0 == 9.0` in `resolve_copy_ps.hlsl`, `ReinterpretRgba8ToR8Locked` in `draw.cpp`, `Rgba8ToR8ResolveSource` + `newer_rgba8_for_r8` in `textures.cpp`) so blurred `160×336 RGBA8` SSAO resolves read back as `640×336 Fmt8` without falling back to zeroed guest RAM.
+  - Added `AlphaBackedFmt8` handling in `SwizzleMapping` (`textures.cpp`) so direct fetches of `D3DFMT_A8` (`Fmt8`, `swz 0x124`) stored in 4-channel host formats (`R16G16B16A16_UNORM`) read `.a` instead of `.r` (`0.0000`).
+- **Backports from `YottaImoto/F3NX` (Renut Port 553):**
+  - Two-component `RGGG` texture swizzle (`TwoComponent` in `textures.cpp`, Port 418) for `BC5`/DXN normal maps, `R8G8`, `R16G16`, and `R32G32` formats.
+  - Exact guest dimensions for decoded block formats `DXT3A`/`CTX1` (`bs = 1` in `textures.cpp`, Port 397).
+  - Fixed `Fmt16*_Expand` → `SNORM`/`UNORM` mapping in `format.cpp`.
+- **Register-placed surface height & exponent-bias staleness (`surfaces.cpp`):** Included color exponent bias bits (`0x03FFFFFF`) in `GetHostSurfaceRegsLocked` staleness checks and raised `fallback_h` from `64` to `336` for `reg_pitch >= 160`, fixing height truncation of `160×336` SSAO and `256×256` luminance/bloom targets.
+
 ## Unreleased — 2026-12-07
 
 Major physical Switch hardware, CPU performance, and 3D rendering milestones (Runs 001–027, Run 028 staged):
