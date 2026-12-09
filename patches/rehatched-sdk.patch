@@ -446,6 +446,42 @@ index 00000000..72433728
 +  if (result) *result = rc;
 +  return process;
 +}
+diff --git a/sdk/src/kernel/xboxkrnl/xboxkrnl_threading.cpp b/sdk/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
+index 85453b2a..cff1994f 100644
+--- a/sdk/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
++++ b/sdk/src/kernel/xboxkrnl/xboxkrnl_threading.cpp
+@@ -17,6 +17,7 @@
+ #include <atomic>
+ #include <chrono>
+ #include <memory>
++#include <thread>
+ #include <vector>
+ 
+ #include <rex/chrono/clock.h>
+@@ -991,9 +992,23 @@ uint32_t xeKeKfAcquireSpinLock(PPCContext* ctx, X_KSPINLOCK* lock, bool change_i
+   uint32_t pcr_addr = static_cast<uint32_t>(ctx->r13.u64);
+   const uint32_t self = rex::byte_swap(pcr_addr);
+   assert_true(lock->prcb_of_owner.value != self);  // self-deadlock detection
++#if defined(__SWITCH__)
++  uint32_t spins = 0;
++  while (!rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value)) {
++    if (spins < 16u) {
++      rex::thread::MaybeYield();
++    } else {
++      // sleeping-dogs-nx v1.0.6: on Horizon, svcSleepThread(0) never yields to lower-priority
++      // threads, so sleep briefly after 16 spins to let a preempted owner release the spinlock.
++      std::this_thread::sleep_for(std::chrono::microseconds(100));
++    }
++    ++spins;
++  }
++#else
+   while (!rex::thread::atomic_cas(0u, self, &lock->prcb_of_owner.value)) {
+     rex::thread::MaybeYield();
+   }
++#endif
+   return old_irql;
+ }
+ 
 diff --git a/sdk/src/system/function_dispatcher.cpp b/sdk/src/system/function_dispatcher.cpp
 index 27e3c214..b3598baa 100644
 --- a/sdk/src/system/function_dispatcher.cpp

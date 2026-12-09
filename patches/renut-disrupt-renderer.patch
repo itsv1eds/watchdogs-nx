@@ -127,7 +127,7 @@ index 2d1b0baf..bf1ad4a5 100644
  
  } // namespace renut::dlc
 diff --git a/app/src/renut_engine/gpu/banjo_renut_deko3d.cpp b/app/src/renut_engine/gpu/banjo_renut_deko3d.cpp
-index 29bedd21..cd823d2b 100644
+index 29bedd21..4387725e 100644
 --- a/app/src/renut_engine/gpu/banjo_renut_deko3d.cpp
 +++ b/app/src/renut_engine/gpu/banjo_renut_deko3d.cpp
 @@ -2,12 +2,16 @@
@@ -159,12 +159,20 @@ index 29bedd21..cd823d2b 100644
  
  #if defined(PLUME_DEKO3D)
  #include <plume_deko3d.h>
-@@ -300,10 +309,19 @@ constexpr char kCacheTag[16] = "uam110-sw8-bnx4";
+@@ -300,17 +309,238 @@ constexpr char kCacheTag[16] = "uam110-sw8-bnx4";
  
  constexpr uint32_t kDkshMagic = 0x48534B44u;  // "DKSH", the first word of every record's data
  
 +REXCVAR_DEFINE_BOOL(watchdogs_log_shader_misses, false, "WatchDogs/Diagnostics",
 +                    "Log unique DKSH shader cache miss keys (FNV-1a 64) for runtime quarantine/coverage checks");
++
++// ZSTD v2 DKSH cache constants (from ssasr-nx / F3NX): dictionary-compressed records coexist with raw DKSH records.
++constexpr uint32_t kZstdMagic = 0xFD2FB528u;
++constexpr uint32_t kCacheMaxDict = 1u << 20;
++
++inline bool RecordMagicOk(uint32_t magic, uint32_t size, bool has_dict) {
++  return (magic == kDkshMagic && size >= 64) || (has_dict && magic == kZstdMagic && size >= 16);
++}
 +
  struct DkshCache {
    std::mutex mutex;
@@ -174,23 +182,32 @@ index 29bedd21..cd823d2b 100644
 +  std::atomic<bool> sync_started{false};
 +  std::atomic<uint64_t> syncs{0}, sync_max_ns{0}, sync_total_ns{0};
    FILE *file = nullptr;
-   std::unordered_map<uint64_t, std::pair<long, uint32_t>> index;  // key -> offset of the DKSH, size
+-  std::unordered_map<uint64_t, std::pair<long, uint32_t>> index;  // key -> offset of the DKSH, size
++  std::unordered_map<uint64_t, std::pair<long, uint32_t>> index;  // key -> offset of the DKSH (or zstd frame), size
 +  std::unordered_set<uint64_t> logged_misses;
    long end = 0;  // the end of the last whole record: where the next one is written
++  long records_at = 24;  // after the 24-byte header (and in v2, after the zstd dictionary)
    bool read_only = false;  // a write failed: no more records
    uint64_t added = 0, hits = 0, misses = 0;
-@@ -311,6 +329,182 @@ struct DkshCache {
++  ZSTD_DDict *dict = nullptr;  // version 2 read-only shared dictionary (thread-safe for concurrent decompress)
++  ZSTD_DCtx *dctx = nullptr;
++  std::vector<uint8_t> frame;
+   std::string path;
  };
  DkshCache g_cache;
  
-+// F3NX Port 473 (renut_dksh_unlocked_reads): per-thread unbuffered read-only handle so
-+// concurrent shader lookups don't serialize on g_cache.mutex across SD card reads.
++// F3NX Port 473 (renut_dksh_unlocked_reads): per-thread unbuffered read-only handle + per-thread ZSTD_DCtx
++// so concurrent shader lookups and v2 zstd decompressions run completely outside g_cache.mutex.
 +struct DkshReader {
 +  FILE *file = nullptr;
++  ZSTD_DCtx *dctx = nullptr;
++  std::vector<uint8_t> frame;
 +  bool refused = false;
 +  ~DkshReader() {
 +    if (file)
 +      std::fclose(file);
++    if (dctx)
++      ZSTD_freeDCtx(dctx);
 +  }
 +};
 +thread_local DkshReader t_dksh_reader;
@@ -225,7 +242,7 @@ index 29bedd21..cd823d2b 100644
 +  }
 +}
 +
-+bool ReadDkshUnlocked(const std::string &path, long offset, std::vector<uint8_t> &dksh) {
++bool ReadDkshUnlocked(const std::string &path, long offset, ZSTD_DDict *dict, std::vector<uint8_t> &dksh) {
 +  DkshReader &r = t_dksh_reader;
 +  if (r.refused || path.empty())
 +    return false;
@@ -241,7 +258,25 @@ index 29bedd21..cd823d2b 100644
 +  if (std::fseek(r.file, offset, SEEK_SET) != 0 || std::fread(dksh.data(), 1, dksh.size(), r.file) != dksh.size())
 +    return false;
 +  std::memcpy(&magic, dksh.data(), sizeof(magic));
-+  return magic == kDkshMagic;
++  if (magic == kDkshMagic)
++    return true;
++  if (magic == kZstdMagic && dict) {
++    if (!r.dctx)
++      r.dctx = ZSTD_createDCtx();
++    if (!r.dctx)
++      return false;
++    r.frame.swap(dksh);
++    const unsigned long long n = ZSTD_getFrameContentSize(r.frame.data(), r.frame.size());
++    if (n == ZSTD_CONTENTSIZE_UNKNOWN || n == ZSTD_CONTENTSIZE_ERROR || n < 64 || n > (16u << 20))
++      return false;
++    dksh.resize(size_t(n));
++    const size_t got = ZSTD_decompress_usingDDict(r.dctx, dksh.data(), dksh.size(), r.frame.data(), r.frame.size(), dict);
++    if (ZSTD_isError(got) || got != n)
++      return false;
++    std::memcpy(&magic, dksh.data(), sizeof(magic));
++    return magic == kDkshMagic;
++  }
++  return false;
 +}
 +
 +// Fast 4 MB buffered walk + .idx sidecar (from F3NX) to avoid 10,000+ small seeks at boot.
@@ -262,11 +297,11 @@ index 29bedd21..cd823d2b 100644
 +static_assert(sizeof(CacheIndexRecord) == 16, "16-byte index records");
 +constexpr uint64_t kIndexAtMask = 0xFFFFFFFFFFull;
 +
-+bool ReadCacheHead(FILE *f, long at, long length, uint64_t &key, uint32_t &size) {
++bool ReadCacheHead(FILE *f, long at, long length, bool has_dict, uint64_t &key, uint32_t &size) {
 +  uint32_t magic = 0;
 +  return at >= 0 && at + 16 <= length && std::fseek(f, at, SEEK_SET) == 0 && std::fread(&key, 8, 1, f) == 1 &&
-+         std::fread(&size, 4, 1, f) == 1 && std::fread(&magic, 4, 1, f) == 1 && size >= 64 && size <= (16u << 20) &&
-+         at + 12 + long(size) <= length && magic == kDkshMagic;
++         std::fread(&size, 4, 1, f) == 1 && std::fread(&magic, 4, 1, f) == 1 && size <= (16u << 20) &&
++         at + 12 + long(size) <= length && RecordMagicOk(magic, size, has_dict);
 +}
 +
 +long ReadCacheIndex(DkshCache &c, long length) {
@@ -285,9 +320,10 @@ index 29bedd21..cd823d2b 100644
 +  std::fclose(f);
 +  uint64_t key = 0;
 +  uint32_t size = 0;
-+  if (!ok || !ReadCacheHead(c.file, long(h.first_at) - 12, length, key, size) || key != h.first_key ||
-+      size != h.first_size || !ReadCacheHead(c.file, long(h.last_at) - 12, length, key, size) || key != h.last_key ||
-+      size != h.last_size || long(h.last_at) + long(size) != long(h.length))
++  const bool has_dict = c.dict != nullptr;
++  if (!ok || !ReadCacheHead(c.file, long(h.first_at) - 12, length, has_dict, key, size) || key != h.first_key ||
++      size != h.first_size || !ReadCacheHead(c.file, long(h.last_at) - 12, length, has_dict, key, size) ||
++      key != h.last_key || size != h.last_size || long(h.last_at) + long(size) != long(h.length))
 +    return -1;
 +  c.index.reserve(records.size() + 4096);
 +  for (const CacheIndexRecord &r : records)
@@ -300,6 +336,7 @@ index 29bedd21..cd823d2b 100644
 +  std::vector<uint8_t> buf(kPiece);
 +  long buf_at = -1;
 +  size_t buf_len = 0;
++  const bool has_dict = c.dict != nullptr;
 +  while (at + 16 <= length) {
 +    if (buf_at < 0 || at < buf_at || at + 16 > buf_at + long(buf_len)) {
 +      if (std::fseek(c.file, at, SEEK_SET) != 0)
@@ -315,7 +352,7 @@ index 29bedd21..cd823d2b 100644
 +    std::memcpy(&key, p, 8);
 +    std::memcpy(&size, p + 8, 4);
 +    std::memcpy(&magic, p + 12, 4);
-+    if (size < 64 || size > (16u << 20) || at + 12 + long(size) > length || magic != kDkshMagic)
++    if (size > (16u << 20) || at + 12 + long(size) > length || !RecordMagicOk(magic, size, has_dict))
 +      break;
 +    c.index[key] = {at + 12, size};
 +    at += 12 + long(size);
@@ -362,7 +399,37 @@ index 29bedd21..cd823d2b 100644
  void LoadCache() {
    DkshCache &c = g_cache;
    // banjo-nx (2026-10-18): the code uam makes with other flags (banjo_deko3d_uam_prmt, banjo_deko3d_uam_gvn off) has a
-@@ -330,25 +524,15 @@ void LoadCache() {
+@@ -322,33 +552,43 @@ void LoadCache() {
+   bool fresh = c.file == nullptr;
+   if (c.file) {
+     char head[24] = {};
+-    if (std::fread(head, 1, sizeof(head), c.file) != sizeof(head) || std::memcmp(head, "BDKC", 4) != 0 ||
+-        std::memcmp(head + 8, kCacheTag, sizeof(kCacheTag)) != 0) {
++    uint32_t version = 0, dict_size = 0;
++    bool head_ok = std::fread(head, 1, sizeof(head), c.file) == sizeof(head) && std::memcmp(head, "BDKC", 4) == 0 &&
++                   std::memcmp(head + 8, kCacheTag, sizeof(kCacheTag)) == 0;
++    if (head_ok) {
++      std::memcpy(&version, head + 4, 4);
++      head_ok = version == 1 || version == 2;
++    }
++    if (head_ok && version == 2) {
++      std::vector<uint8_t> dict;
++      head_ok = std::fread(&dict_size, 4, 1, c.file) == 1 && dict_size >= 8 && dict_size <= kCacheMaxDict;
++      if (head_ok) {
++        dict.resize(dict_size);
++        head_ok = std::fread(dict.data(), 1, dict.size(), c.file) == dict.size();
++      }
++      if (head_ok) {
++        c.dict = ZSTD_createDDict(dict.data(), dict.size());
++        c.dctx = ZSTD_createDCtx();
++        head_ok = c.dict && c.dctx;
++        c.records_at = long(sizeof(head)) + 4 + long(dict_size);
++      }
++    }
++    if (!head_ok) {
+       REXLOG_INFO("[deko3d] DKSH cache {}: another compiler's or unreadable; starting it over", c.path);
+       std::fclose(c.file);
+       c.file = nullptr;
        fresh = true;
      }
      else {
@@ -387,26 +454,26 @@ index 29bedd21..cd823d2b 100644
 -      }
 +      const long indexed = ReadCacheIndex(c, length);
 +      const size_t from_index = c.index.size();
-+      long at = indexed > 0 ? indexed : long(sizeof(head));
++      long at = indexed > 0 ? indexed : c.records_at;
 +      at = WalkCacheRecords(c, at, length);
        c.end = at;
-+      const bool walked = at != (indexed > 0 ? indexed : long(sizeof(head)));
++      const bool walked = at != (indexed > 0 ? indexed : c.records_at);
        if (at != length) {
          REXLOG_WARN("[deko3d] DKSH cache {}: {} bytes after the last whole record ({} of them) dropped", c.path,
                      length - at, c.index.size());
-@@ -356,6 +540,11 @@ void LoadCache() {
+@@ -356,6 +596,11 @@ void LoadCache() {
          if (ftruncate(fileno(c.file), at) != 0)
            REXLOG_WARN("[deko3d] DKSH cache {}: could not be cut; new records overwrite the rest", c.path);
        }
 +      if (walked || indexed < 0)
 +        WriteCacheIndex(c);
-+      REXLOG_INFO("[deko3d] DKSH cache {}: read in {} ms ({} from index, {} walked)", c.path,
++      REXLOG_INFO("[deko3d] DKSH cache {}: read in {} ms ({} from index, {} walked{})", c.path,
 +                  std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count(),
-+                  from_index, c.index.size() - from_index);
++                  from_index, c.index.size() - from_index, c.dict ? ", zstd v2" : "");
      }
    }
    if (fresh) {
-@@ -521,17 +710,52 @@ void InstallShaderCache() {
+@@ -521,49 +766,137 @@ void InstallShaderCache() {
    plume::SetDeko3DShaderCache(
        [](uint64_t key, std::vector<uint8_t> &dksh) {
          DkshCache &c = g_cache;
@@ -428,7 +495,7 @@ index 29bedd21..cd823d2b 100644
 +            offset = it->second.first;
 +            dksh.resize(it->second.second);
 +          }
-+          if (ReadDkshUnlocked(c.path, offset, dksh)) {
++          if (ReadDkshUnlocked(c.path, offset, c.dict, dksh)) {
 +            g_dksh_unlocked_reads.fetch_add(1, std::memory_order_relaxed);
 +            std::lock_guard<std::mutex> lock(c.mutex);
 +            c.hits++;
@@ -458,11 +525,30 @@ index 29bedd21..cd823d2b 100644
 +          read = std::fseek(c.file, it->second.first, SEEK_SET) == 0 &&
 +                 std::fread(dksh.data(), 1, dksh.size(), c.file) == dksh.size();
 +        }
-+        if (!read || (std::memcpy(&magic, dksh.data(), sizeof(magic)), magic != kDkshMagic)) {
++        if (!read || (std::memcpy(&magic, dksh.data(), sizeof(magic)), magic != kDkshMagic && magic != kZstdMagic)) {
            c.misses++;
            c.index.erase(it);
            return false;
-@@ -541,29 +765,65 @@ void InstallShaderCache() {
+         }
++        if (magic == kZstdMagic) {
++          c.frame.swap(dksh);
++          const unsigned long long n = ZSTD_getFrameContentSize(c.frame.data(), c.frame.size());
++          bool ok = c.dict && c.dctx && n != ZSTD_CONTENTSIZE_UNKNOWN && n != ZSTD_CONTENTSIZE_ERROR && n >= 64 &&
++                    n <= (16u << 20);
++          if (ok) {
++            dksh.resize(size_t(n));
++            const size_t got = ZSTD_decompress_usingDDict(c.dctx, dksh.data(), dksh.size(), c.frame.data(),
++                                                          c.frame.size(), c.dict);
++            ok = !ZSTD_isError(got) && got == n && (std::memcpy(&magic, dksh.data(), sizeof(magic)), magic == kDkshMagic);
++          }
++          if (!ok) {
++            c.misses++;
++            c.index.erase(it);
++            return false;
++          }
++        }
+         c.hits++;
+         return true;
        },
        [](uint64_t key, const std::vector<uint8_t> &dksh) {
          DkshCache &c = g_cache;

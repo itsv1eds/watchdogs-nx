@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — 2026-12-09 (Run 038)
+
+ZSTD v2 dictionary-compressed DKSH shader cache & Switch spinlock starvation hardening (following Run 037 hardware verification):
+
+- **ZSTD v2 dictionary-compressed DKSH shader cache (`banjo_renut_deko3d.cpp`, from `ssasr-nx` / `F3NX`):**
+  - Added `BDKC` version 2 reader with shared read-only `ZSTD_DDict` and per-thread `ZSTD_DCtx` in `ReadDkshUnlocked`, enabling lock-free concurrent reads and decompression of dictionary-compressed shader caches (~4–5× smaller on SD) alongside raw v1 records.
+  - Precompiling all `--generic` variants across all 13,964 shaders + Run 037 runtime variants eliminates the 120 `uam: BLOCKING` stalls (`138.5 s` total, `swap -> present max 7.13 s`) observed on physical Switch when entering new Chicago districts.
+- **Switch spinlock starvation fix (`xboxkrnl_threading.cpp`, from `sleeping-dogs-nx v1.0.6`):**
+  - In `xeKeKfAcquireSpinLock`, sleep `100 µs` after 16 spins on Switch so a high-priority spinning guest thread cannot permanently starve a preempted lower-priority owner on Horizon (`svcSleepThread(0)` does not yield to lower-priority threads).
+
 ## Unreleased — 2026-12-09
 
 In-place STFS DLC loading, cloth/skinned-mesh streak fix, and area-transition anti-stutter optimizations (`YottaImoto/F3NX` Port 553 backports, Run 037 staged):

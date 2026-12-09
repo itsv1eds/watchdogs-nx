@@ -4,6 +4,18 @@ Last reviewed: **2026-12-09**. This page reports evidence from local development
 
 ## Latest hardware evidence and builds
 
+### Run 037 hardware verification & Run 038 (staged): ZSTD v2 DKSH cache + full generic precompile + spinlock fix (2026-12-09)
+
+Physical Switch Run 037 (`out/console-logs/run037/watchdogs_002.log`, `deko3d.log`, and Switch captures `emuMMC/RAW1/Nintendo/Album/2026/12/09/`) verified:
+- **Cloth/skinned-mesh black diagonal streaks resolved:** `banjo_deko3d_vertex_texture_barrier = true` eliminated the diagonal streaks on Aiden's coat and stadium geometry (`v5_05.jpg`, `v8_05.jpg`).
+- **In-place STFS DLC loading verified:** All 5 Xbox 360 Watch Dogs DLC packages registered and mounted read-only in place (`XamContentCreate -> result 00000000`, `0 B` unpacked). **Access Granted Pack** (Cyberpunk, DedSec Shadow, Blume Agent, Club Justice, Palace, Signature Shot, Breakthrough) and **Digital Trip Conspiracy!** appear and work in the in-game menu at 60 FPS; **Bad Blood** reports that an Xbox Live title update (TU4) is required on base `game.xex` `0.0.0.2`.
+- **Root cause of 5–7 s area-transition freezes isolated:** The Switch overlay (`CPU [100% 24%]`, `GPU 0%`, `FPS 1.8`) and `watchdogs_002.log` / `deko3d.log` confirmed **`120` `uam: BLOCKING` compiles (`138,510 ms` total, `swap -> present max 7,127 ms`)** when leaving the stadium because the old 10,013-variant cache lacked `--generic` variants for shaders outside the opening area (so `banjo_deko3d_async_variants = true` had no generic fallback and blocked the render thread for 1–3 s per shader).
+
+Run 038 fixes staged:
+- **ZSTD v2 dictionary-compressed DKSH cache (`banjo_renut_deko3d.cpp`):** Supports `BDKC` v2 with lock-free per-thread `ZSTD_DCtx` + shared `ZSTD_DDict` decompression, allowing a full `--generic` + Run 037 cache (~28,000+ variants) to fit compactly on SD.
+- **Switch spinlock starvation fix (`xboxkrnl_threading.cpp`, from `sleeping-dogs-nx v1.0.6`):** Adds a `100 µs` backoff after 16 spins in `xeKeKfAcquireSpinLock` on Horizon.
+- **Verification:** Rebuilt `out/switch/watchdogs.nro` cleanly (`0` errors, SHA-256 `904ff195abdcdeb2d54f66633213301a93f7e2205d40248df87cf5811ee89ab7`), updated patches, and passed `tools/check_public_tree.py`.
+
 ### Run 037 (staged): In-place STFS DLC loading, vertex texture barrier, and area-transition anti-stutter optimizations (2026-12-09)
 
 Following physical Switch Run 036 (which confirmed higher FPS with full 3D color rendering while still exhibiting 5–7 s area-transition hitches and intermittent diagonal streaks on cloth/skinned meshes), Run 037 backports four targeted `YottaImoto/F3NX` (Port 553) improvements:
