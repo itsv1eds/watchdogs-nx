@@ -40,8 +40,8 @@ The current base is [rehatched-nx](https://github.com/slicey64/rehatched-nx), pi
 | Complete game executable | NRO built; intro, Russian startup notice and title screen captured in patched stable Ryujinx 1.3.3 |
 | Offline startup progression | Scripted A/X input reaches brightness calibration and the main menu |
 | Physical Switch boot, menu & audio | Verified on Switch hardware: stable **60 FPS** main menu (Runs 022–027), working XMA2/Dare audio (`470/470` non-zero PCM buffers), full `1280×720` output, clean exit-to-menu |
-| 3D cutscenes & gameplay state | **19.7–26.5 FPS** in 3D gameplay on Switch hardware (Runs 026–027, up from ~5 FPS via `jc2nx` CPU optimizations + `store_cards` + 10,013-variant DKSH cache, `0` crashes); Hacker Vision / security camera 3D geometry renders clearly, while normal 3D lighting/SSAO/exposure/mip-chain and font-target fixes (`5d3bec5`) are staged for Run 028 hardware verification |
-| Saves, full campaign, Title Update 4 & DLC | Save/load verified on Switch hardware; full campaign, TU4 and DLC remain unverified |
+| 3D cutscenes & gameplay state | **Full 3D color lighting, shadows, reflections, SSAO & textures verified on physical Switch** (Runs 035–036, `0` crashes, 10,013-variant DKSH cache); Run 037 adds `F3NX` vertex texture barrier (`banjo_deko3d_vertex_texture_barrier`) for cloth/skinning streaks and unlocked DKSH cache + post-present housekeeping to eliminate 5–7 s area-transition freezes |
+| Saves, full campaign, Title Update 4 & DLC | Save/load verified on Switch hardware; **in-place STFS DLC loading** (`sdmc:/switch/watchdogs-nx/dlc/`, no SD unpacking) implemented in Run 037 (hardware test pending); full campaign and TU4 remain unverified |
 
 A successful compiler check, memory probe or shader conversion is recorded separately from a successful game run. [Detailed status and limitations](docs/status.md).
 
@@ -85,12 +85,16 @@ bash tools/bootstrap_macos.sh
 
 Continue with [the build guide](docs/building.md) to prepare your game files, build the host shader tools and compile the Switch executable. Local outputs stay under ignored `out/` and `vendor/` directories.
 
+## DLC (in-place STFS loading)
+
+Place your own Xbox 360 Watch Dogs DLC packages (`LIVE`/`PIRS`/`CON `, Title ID `555308B7`, content type `00000002` — e.g. Bad Blood Part 1 & 2, Conspiracy!, Season Pass, Access Granted Pack) anywhere under `sdmc:/switch/watchdogs-nx/dlc/` (flat files or original `Content/0000000000000000/555308B7/00000002/...` subfolders). The port registers their headers on startup and mounts each STFS package read-only in place without unpacking ~2.65 GB onto the SD card.
+
 ## What comes next
 
-- Hardware-verify the Run 028 3D rendering overhaul (`5d3bec5`: tiled `R8 → RGBA8` GPU SSAO reinterpretation, `2D strip → Stacked 2D Array` copy, page-keyed resolve slots, full guest mip-chain resolves, `Fmt16_16_16_16_Expand` (`format 29`) `1×1` auto-exposure readback, and raw-pitch `TargetKey` + scoped `ColorSyncAliasesLocked` for loading-screen fonts).
-- Push 3D gameplay from 19.7–26.5 FPS to a stable 25–30 FPS on Switch hardware.
+- Hardware-verify Run 037 on physical Switch: in-place loading of all 5 Watch Dogs DLC packages, elimination of 5–7 s area-transition hitches (unlocked DKSH cache + coalesced 1 s `fsync`), and cloth/skinned-mesh streak removal (`banjo_deko3d_vertex_texture_barrier`).
+- Push 3D gameplay to a stable 25–30 FPS on Switch hardware.
 - Validate extended campaign progression beyond the opening mission.
-- Integrate Title Update 4 and DLC with matching code generation.
+- Integrate Title Update 4 with matching code generation.
 
 Verified screenshots, performance measurements and installation instructions will be added after the corresponding checks pass. Game-derived build outputs remain local.
 

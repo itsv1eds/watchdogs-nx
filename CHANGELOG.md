@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — 2026-12-09
+
+In-place STFS DLC loading, cloth/skinned-mesh streak fix, and area-transition anti-stutter optimizations (`YottaImoto/F3NX` Port 553 backports, Run 037 staged):
+
+- **In-place STFS DLC loading (`content_manager.{h,cpp}`, `dlc_install.cpp`, `watchdogs_app.h`, `watchdogs_gpu.cmake`):**
+  - Ported `F3NX`/`rr6-nx`'s in-place STFS mounting (`RegisterPackageFile`, `InstallContent(..., extract_files=false)`, read-only `StfsContainerDevice` mounting) and recursive DLC scanner into `watchdogs-nx`.
+  - All 5 Xbox 360 Watch Dogs DLC packages (Bad Blood Part 1 & 2, Digital Trip Conspiracy!, Season Pass, Access Granted Pack) can be placed under `sdmc:/switch/watchdogs-nx/dlc/` (flat or in Xbox 360 subfolder layout) and mounted directly without unpacking ~2.65 GB onto the SD card.
+  - Added `license == 0 → 1` fallback for `kMarketplaceContent` so unlocked/headerless-license DLC packages remain accessible.
+- **Vertex texture barrier for cloth/skinned-mesh streaks (`textures.{h,cpp}`, `surfaces.cpp`, `draw.cpp`):**
+  - Ported `F3NX` Port 161 (`banjo_deko3d_vertex_texture_barrier = true`): emits a `GRAPHICS_AND_COMPUTE` `SHADER_READ` barrier + texture cache invalidate before vertex-shader texture fetches following any GPU write, addressing intermittent black diagonal streaks on Aiden's coat / skinned meshes.
+- **Area-transition anti-stutter & FPS optimizations (`banjo_renut_deko3d.cpp`, `device.cpp`, `app/watchdogs.toml`):**
+  - Ported `F3NX` Port 473 (`renut_dksh_unlocked_reads = true`) and Port 525 + Port 537 (`lp3_dksh_store_unlocked = true`): per-thread unbuffered read handles outside `g_cache.mutex`, unlocked DKSH cache stores, and coalesced 1 s background `fsync` on a non-detached thread (libnx-safe), eliminating 5–7 s area-transition freezes caused by `fsync` under the shader-cache mutex.
+  - Added fast 4 MB buffered cache walk + `.idx` sidecar index in `LoadCache()` to speed up boot-time DKSH cache loading.
+  - Ported `F3NX` Port 161 post-present housekeeping (`device.cpp`): submits and presents the frame before texture/stream-cache eviction and memory reporting so housekeeping overlaps with GPU execution.
+  - Lowered `banjo_renut_textures_reserve_mb` from `768` to `512` in `app/watchdogs.toml` to reduce cold host texture eviction bursts on area transitions.
+
 ## Unreleased — 2026-12-08
 
 Physical Switch 3D lighting & SSAO pipeline fixes + `YottaImoto/F3NX` (Port 553) backports (Runs 028–035):

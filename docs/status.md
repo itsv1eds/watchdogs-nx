@@ -1,8 +1,17 @@
 # Development status
 
-Last reviewed: **2026-12-08**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
+Last reviewed: **2026-12-09**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
 
 ## Latest hardware evidence and builds
+
+### Run 037 (staged): In-place STFS DLC loading, vertex texture barrier, and area-transition anti-stutter optimizations (2026-12-09)
+
+Following physical Switch Run 036 (which confirmed higher FPS with full 3D color rendering while still exhibiting 5–7 s area-transition hitches and intermittent diagonal streaks on cloth/skinned meshes), Run 037 backports four targeted `YottaImoto/F3NX` (Port 553) improvements:
+- **In-place STFS DLC support (`content_manager.{h,cpp}`, `dlc_install.cpp`, `watchdogs_app.h`, `watchdogs_gpu.cmake`):** Recursively scans `sdmc:/switch/watchdogs-nx/dlc/` for Xbox 360 `LIVE`/`PIRS`/`CON ` marketplace packages matching Title ID `555308B7`, writes `.header` entries only (`extract_files = false`), and mounts each package read-only in place via `StfsContainerDevice` (avoiding ~2.65 GB of SD unpacking for Bad Blood Part 1 & 2, Conspiracy!, Season Pass, and Access Granted Pack), with a `license == 0 → 1` fallback.
+- **Vertex texture barrier (`banjo_deko3d_vertex_texture_barrier = true`, F3NX Port 161):** Emits a `GRAPHICS_AND_COMPUTE` `SHADER_READ` barrier before draws whose vertex shader samples textures after any GPU write, targeting intermittent black diagonal cloth/skinned-mesh streaks.
+- **Eliminating 5–7 s area-transition freezes (`banjo_renut_deko3d.cpp`, F3NX Ports 473 / 525 / 537):** Moves DKSH cache reads onto per-thread unbuffered `FILE*` handles outside `g_cache.mutex`, writes new DKSH cache records without holding `g_cache.mutex`, coalesces `fsync` to at most once per second on a dedicated non-detached sync thread (libnx-safe), and adds a 4 MB buffered `.idx` sidecar index for fast boot loads.
+- **Post-present housekeeping & texture reserve tuning (`device.cpp`, `app/watchdogs.toml`):** Moves `AdvanceTextureFrameLocked`, `AdvanceStreamCacheFrameLocked`, `LatchResolutionScaleLocked`, `MaybeReportMemory`, `ReleaseIdlePrebuiltPipelines`, and `ReleaseSpareBuffersWhenHeapShort` after `Video::Present(...)`, and lowers `banjo_renut_textures_reserve_mb` from `768` to `512`.
+- **Verification:** Rebuilt `out/switch/watchdogs.nro` cleanly (`0` errors, SHA-256 `005bd996cb4261f7698fa261a6ed682d204cc342753d59a4e835e65e1d0d343a`), regenerated `patches/rehatched-sdk.patch` and `patches/renut-disrupt-renderer.patch`, and passed `tools/check_public_tree.py`. Physical Switch hardware testing is pending.
 
 ### Runs 028–035: GPU pixel probes, SSAO `R8 ↔ RGBA8` bidirectional aliasing, and `F3NX` backports (2026-12-08)
 

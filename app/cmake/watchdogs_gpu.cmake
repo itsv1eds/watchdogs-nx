@@ -40,6 +40,7 @@ function(watchdogs_setup_gpu)
         "${WATCHDOGS_GPU_DIR}/banjo_renut_checks.cpp"
         "${WATCHDOGS_GPU_DIR}/banjo_renut_record.cpp"
         "${WATCHDOGS_GPU_DIR}/banjo_renut_deko3d.cpp"
+        "${WATCHDOGS_BASE}/app/src/renut_engine/dlc_install.cpp"
         "${WATCHDOGS_BASE}/app/src/renut_engine/display_sync.cpp"
         "${WATCHDOGS_BASE}/app/src/renut_engine/perf/frame_stats.cpp"
         "${WATCHDOGS_BASE}/app/src/rehatched_keys.cpp"

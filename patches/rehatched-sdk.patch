@@ -22,6 +22,64 @@ index fa08f367..12ad4a51 100644
  
    // Notify all PENDING functions that a new function was added
    void notifyFunctionAdded(FunctionNode* newFunction);
+diff --git a/sdk/include/rex/system/xam/content_manager.h b/sdk/include/rex/system/xam/content_manager.h
+index d8c92df4..9dce4b77 100644
+--- a/sdk/include/rex/system/xam/content_manager.h
++++ b/sdk/include/rex/system/xam/content_manager.h
+@@ -118,8 +118,12 @@ static_assert_size(XCONTENT_AGGREGATE_DATA, 0x148);
+ 
+ class ContentPackage {
+  public:
++  // In-place STFS DLC support (from F3NX/rr6-nx): when 'package_file' is non-empty,
++  // mount the Xbox 360 package directly (read-only) via StfsContainerDevice instead of
++  // an unpacked host folder.
+   ContentPackage(KernelState* kernel_state, const std::string_view root_name,
+-                 const XCONTENT_AGGREGATE_DATA& data, const std::filesystem::path& package_path);
++                 const XCONTENT_AGGREGATE_DATA& data, const std::filesystem::path& package_path,
++                 const std::filesystem::path& package_file = {});
+   ~ContentPackage();
+ 
+   void LoadPackageLicenseMask(const std::filesystem::path header_path);
+@@ -130,11 +134,14 @@ class ContentPackage {
+ 
+   uint32_t GetPackageLicense() const { return license_; }
+ 
++  bool from_package_file() const { return from_package_file_; }
++
+  private:
+   KernelState* kernel_state_;
+   std::string root_name_;
+   std::string device_path_;
+   std::filesystem::path package_path_;
++  bool from_package_file_ = false;
+   XCONTENT_AGGREGATE_DATA content_data_;
+   uint32_t license_ = 0;
+ };
+@@ -179,8 +186,14 @@ class ContentManager {
+ 
+   // Installs an STFS content package from an arbitrary host path.
+   // Extracts the package into root_path_/0000000000000000/{title_id}/00000002/{filename}/
+-  // and writes a .header file for XAM enumeration.
+-  X_RESULT InstallContent(const std::filesystem::path& package_path);
++  // and writes a .header file for XAM enumeration. When extract_files == false, only the
++  // .header file is written and the package is read in place via RegisterPackageFile().
++  X_RESULT InstallContent(const std::filesystem::path& package_path, bool extract_files = true);
++
++  // Registers a marketplace (DLC) package file to be mounted read-only in place when opened
++  // by the game, without unpacking its contents onto the SD card.
++  void RegisterPackageFile(const std::string& file_name, const std::filesystem::path& package_file);
++  std::filesystem::path PackageFileOf(const XCONTENT_AGGREGATE_DATA& data);
+ 
+  private:
+   std::filesystem::path ResolvePackageRoot(uint64_t xuid, XContentType content_type,
+@@ -203,6 +216,7 @@ class ContentManager {
+   rex::thread::global_critical_region global_critical_region_;
+   std::unordered_map<string::string_key_case, ContentPackage*, string::string_key_case::Hash>
+       open_packages_;
++  std::vector<std::pair<std::string, std::filesystem::path>> package_files_;
+ };
+ 
+ }  // namespace xam
 diff --git a/sdk/src/audio/xma_context.cpp b/sdk/src/audio/xma_context.cpp
 index 3047dfba..15f8cc1f 100644
 --- a/sdk/src/audio/xma_context.cpp
@@ -415,11 +473,245 @@ index 27e3c214..b3598baa 100644
    REX_FATAL("Call to invalid or unregistered function at guest address 0x{:08X}",
              ctx.last_indirect_target);
  }
+diff --git a/sdk/src/system/xam/content_manager.cpp b/sdk/src/system/xam/content_manager.cpp
+index fc127d58..6c0f46f7 100644
+--- a/sdk/src/system/xam/content_manager.cpp
++++ b/sdk/src/system/xam/content_manager.cpp
+@@ -222,12 +222,24 @@ void CopyForTheUser(const std::string_view name, const std::filesystem::path& so
+ 
+ ContentPackage::ContentPackage(KernelState* kernel_state, const std::string_view root_name,
+                                const XCONTENT_AGGREGATE_DATA& data,
+-                               const std::filesystem::path& package_path)
++                               const std::filesystem::path& package_path,
++                               const std::filesystem::path& package_file)
+     : kernel_state_(kernel_state), root_name_(root_name), package_path_(package_path), license_(0) {
+   device_path_ = fmt::format("\\Device\\Content\\{0}\\", ++content_device_id_);
+   content_data_ = data;
+ 
+   auto fs = kernel_state_->file_system();
++  if (!package_file.empty()) {
++    auto stfs = std::make_unique<rex::filesystem::StfsContainerDevice>(device_path_, package_file);
++    if (stfs->Initialize()) {
++      fs->RegisterDevice(std::move(stfs));
++      fs->RegisterSymbolicLink(root_name_ + ":", device_path_);
++      from_package_file_ = true;
++      return;
++    }
++    REXSYS_ERROR("[dlc] '{}': its package {} could not be read; falling back to folder {}",
++                 data.file_name(), rex::path_to_utf8(package_file), rex::path_to_utf8(package_path));
++  }
+   auto device = std::make_unique<rex::filesystem::HostPathDevice>(device_path_, package_path, false,
+                                                                   /*allow_share_delete=*/true);
+   device->Initialize();
+@@ -355,6 +367,22 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
+     }
+   }
+ 
++  // In-place DLC packages have a .header and no unpacked directory: list them from their headers
++  // in registration order after any unpacked folders.
++  if (content_type == XContentType::kMarketplaceContent && xuid == 0) {
++    auto global_lock = global_critical_region_.Acquire();
++    for (const auto& [name, file] : package_files_) {
++      if (std::any_of(result.begin(), result.end(),
++                      [&name](const XCONTENT_AGGREGATE_DATA& e) { return e.file_name() == name; })) {
++        continue;
++      }
++      XCONTENT_AGGREGATE_DATA content_data{};
++      if (ReadContentHeaderFile(name, xuid, title_id, content_type, content_data) == X_ERROR_SUCCESS) {
++        result.emplace_back(std::move(content_data));
++      }
++    }
++  }
++
+   if (content_type == XContentType::kMarketplaceContent && !REXCVAR_GET(dlc_hidden).empty()) {
+     std::erase_if(result, [](const XCONTENT_AGGREGATE_DATA& entry) {
+       if (!DlcHidden(entry)) return false;
+@@ -380,18 +408,57 @@ std::vector<XCONTENT_AGGREGATE_DATA> ContentManager::ListContent(uint32_t device
+ std::unique_ptr<ContentPackage> ContentManager::ResolvePackage(
+     const std::string_view root_name, uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
+   auto package_path = ResolvePackagePath(xuid, data);
+-  if (!std::filesystem::exists(package_path)) {
++  const auto package_file = PackageFileOf(data);
++  if (package_file.empty() && !std::filesystem::exists(package_path)) {
+     return nullptr;
+   }
+-  auto package = std::make_unique<ContentPackage>(kernel_state_, root_name, data, package_path);
++  auto package =
++      std::make_unique<ContentPackage>(kernel_state_, root_name, data, package_path, package_file);
+   return package;
+ }
+ 
+ bool ContentManager::ContentExists(uint64_t xuid, const XCONTENT_AGGREGATE_DATA& data) {
++  if (!PackageFileOf(data).empty()) {
++    return true;
++  }
+   auto path = ResolvePackagePath(xuid, data);
+   return std::filesystem::exists(path);
+ }
+ 
++void ContentManager::RegisterPackageFile(const std::string& file_name,
++                                         const std::filesystem::path& package_file) {
++  auto global_lock = global_critical_region_.Acquire();
++  for (auto& [name, file] : package_files_) {
++    if (name == file_name) {
++      file = package_file;
++      return;
++    }
++  }
++  package_files_.emplace_back(file_name, package_file);
++}
++
++std::filesystem::path ContentManager::PackageFileOf(const XCONTENT_AGGREGATE_DATA& data) {
++  if (data.content_type != XContentType::kMarketplaceContent) {
++    return {};
++  }
++  const std::string name = data.file_name();
++  std::filesystem::path found;
++  {
++    auto global_lock = global_critical_region_.Acquire();
++    for (const auto& [n, file] : package_files_) {
++      if (n == name) {
++        found = file;
++        break;
++      }
++    }
++  }
++  std::error_code ec;
++  if (found.empty() || !std::filesystem::is_regular_file(found, ec)) {
++    return {};
++  }
++  return found;
++}
++
+ X_RESULT ContentManager::WriteContentHeaderFile(uint64_t xuid, XCONTENT_AGGREGATE_DATA data,
+                                                 uint32_t license_mask) {
+   if (data.title_id == uint32_t(-1)) {
+@@ -506,7 +573,8 @@ X_RESULT ContentManager::OpenContent(const std::string_view root_name, uint64_t
+   }
+ 
+   auto package_path = ResolvePackagePath(xuid, data);
+-  if (!std::filesystem::exists(package_path)) {
++  const auto package_file = PackageFileOf(data);
++  if (package_file.empty() && !std::filesystem::exists(package_path)) {
+     REXSYS_WARN("[save] open '{}': {} does not exist", data.file_name(),
+                 rex::path_to_utf8(package_path));
+     return X_ERROR_FILE_NOT_FOUND;
+@@ -514,13 +582,21 @@ X_RESULT ContentManager::OpenContent(const std::string_view root_name, uint64_t
+   // What the game will find inside. If this says EMPTY and the profile is then reported as damaged, the
+   // failure was in saving; if it lists the files with their sizes, the failure is in reading them or in
+   // the contents themselves.
+-  REXSYS_INFO("[save] open '{}' (root {}) in {} -> {}", data.file_name(), root_name,
+-              rex::path_to_utf8(package_path), ThatHasInside(package_path));
++  if (!package_file.empty()) {
++    REXSYS_INFO("[save] open '{}' (root {}) from its package {} (read in place)", data.file_name(),
++                root_name, rex::path_to_utf8(package_file));
++  } else {
++    REXSYS_INFO("[save] open '{}' (root {}) in {} -> {}", data.file_name(), root_name,
++                rex::path_to_utf8(package_path), ThatHasInside(package_path));
++  }
+   auto package = ResolvePackage(root_name, xuid, data);
+   assert_not_null(package);
+   package->LoadPackageLicenseMask(ResolvePackageHeaderPath(
+       data.file_name(), xuid, kernel_state_->title_id(), data.content_type));
+   content_license = package->GetPackageLicense();
++  if (content_license == 0 && data.content_type == XContentType::kMarketplaceContent) {
++    content_license = 1;
++  }
+ 
+   {
+     auto global_lock = global_critical_region_.Acquire();
+@@ -546,11 +622,20 @@ X_RESULT ContentManager::CloseContent(const std::string_view root_name) {
+   // The path and name are recorded before destroying the package, which is what holds them.
+   const std::filesystem::path path = package->package_path();
+   const std::string name = package->GetPackageContentData().file_name();
++  const bool from_package_file = package->from_package_file();
++  const XContentType content_type = package->GetPackageContentData().content_type;
+   delete package;  // unmounts the guest drive: from here on the files are in place
+ 
++  if (from_package_file) {
++    REXSYS_INFO("[save] close '{}' (root {}): its package", name, root_name);
++    return X_ERROR_SUCCESS;
++  }
++
+   REXSYS_INFO("[save] close '{}' (root {}) in {} -> {}", name, root_name,
+               rex::path_to_utf8(path), ThatHasInside(path));
+-  CopyForTheUser(name, path);
++  if (content_type == XContentType::kSavedGame) {
++    CopyForTheUser(name, path);
++  }
+   return X_ERROR_SUCCESS;
+ }
+ 
+@@ -794,7 +879,8 @@ static X_RESULT ExtractEntry(rex::filesystem::Entry* entry,
+   return X_ERROR_SUCCESS;
+ }
+ 
+-X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_path) {
++X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_path,
++                                        bool extract_files) {
+   if (!std::filesystem::exists(package_path)) {
+     return X_ERROR_FILE_NOT_FOUND;
+   }
+@@ -826,22 +912,23 @@ X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_pat
+ 
+   auto install_path = ResolvePackagePath(0, content_data);
+ 
+-  // Create destination directory
+-  std::error_code ec;
+-  std::filesystem::create_directories(install_path, ec);
+-  if (ec) {
+-    return X_ERROR_ACCESS_DENIED;
+-  }
++  std::queue<rex::filesystem::Entry*> queue;
++  if (extract_files) {
++    // Create destination directory
++    std::error_code ec;
++    std::filesystem::create_directories(install_path, ec);
++    if (ec) {
++      return X_ERROR_ACCESS_DENIED;
++    }
+ 
+-  // Extract all files breadth-first
+-  auto* root = device->ResolvePath("");
+-  if (!root) {
+-    return X_ERROR_ACCESS_DENIED;
++    // Extract all files breadth-first
++    auto* root = device->ResolvePath("");
++    if (!root) {
++      return X_ERROR_ACCESS_DENIED;
++    }
++    queue.push(root);
+   }
+ 
+-  std::queue<rex::filesystem::Entry*> queue;
+-  queue.push(root);
+-
+   while (!queue.empty()) {
+     auto* entry = queue.front();
+     queue.pop();
+@@ -863,6 +950,9 @@ X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_pat
+       license_mask |= device->header().header.licenses[i].license_bits;
+     }
+   }
++  if (license_mask == 0) {
++    license_mask = 1;
++  }
+ 
+   // Write .header file
+   return WriteContentHeaderFile(0, content_data, license_mask);
 diff --git a/sdk/src/system/xmemory.cpp b/sdk/src/system/xmemory.cpp
-index 9b2d9953..cf78b0c1 100644
+index 9b2d9953..778402ff 100644
 --- a/sdk/src/system/xmemory.cpp
 +++ b/sdk/src/system/xmemory.cpp
-@@ -309,9 +309,12 @@ bool Memory::Initialize() {
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstring>
+ #include <utility>
+ 
+@@ -309,9 +310,12 @@ bool Memory::Initialize() {
    // accesses 0x8000001C and expects a specific constant value.
    // Reference: xenia-canary 78f97f8ff.
    uint32_t unknown_xex_range;
@@ -435,7 +727,7 @@ index 9b2d9953..cf78b0c1 100644
  
    uint32_t value_to_write = rex::byte_swap(uint32_t(0x2a6e3f38));
    std::memcpy(TranslateVirtual(0x80000000 + 0x1C), &value_to_write, sizeof(uint32_t));
-@@ -1606,13 +1609,17 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t
+@@ -1606,13 +1610,17 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t
    alignment = rex::round_up(alignment, page_size_);
    uint32_t page_count = get_page_count(size, page_size_, page_size_shift_);
    low_address = std::max(heap_base_, rex::align(low_address, alignment));
@@ -456,6 +748,73 @@ index 9b2d9953..cf78b0c1 100644
    low_page_number = std::min(uint32_t(page_table_.size()) - 1, low_page_number);
    high_page_number = std::min(uint32_t(page_table_.size()) - 1, high_page_number);
    if (high_page_number < low_page_number) {
+@@ -1737,7 +1745,26 @@ bool BaseHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint32_t
+   }
+   if (start_page_number == UINT_MAX || end_page_number == UINT_MAX) {
+     // Out of memory.
+-    REXSYS_ERROR("BaseHeap::Alloc failed to find contiguous range");
++    // Watch Dogs retries failed physical allocations thousands of times during loading.
++    // Keep the failure count and useful range statistics without a log write on every retry.
++    static std::atomic<uint64_t> failures{0};
++    const uint64_t failure = failures.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (failure <= 8 || (failure & (failure - 1)) == 0) {
++      uint32_t free_pages = 0, longest = 0, run = 0;
++      for (uint32_t page = low_page_number; page <= high_page_number; ++page) {
++        if (page_table_[page].state == 0) {
++          ++free_pages;
++          longest = std::max(longest, ++run);
++        } else {
++          run = 0;
++        }
++      }
++      REXSYS_ERROR("BaseHeap::Alloc failed to find contiguous range: failure {}, heap {:08X}+{:08X}, "
++                   "request {} bytes align {}, range {:08X}-{:08X}, page size {}, "
++                   "free {} bytes, longest free run {} bytes, top down {}",
++                   failure, heap_base_, heap_size_, size, alignment, low_address, high_address,
++                   page_size_, uint64_t(free_pages) * page_size_, uint64_t(longest) * page_size_, top_down);
++    }
+     assert_always("Heap exhausted!");
+     return false;
+   }
+@@ -2164,7 +2191,11 @@ bool PhysicalHeap::Alloc(uint32_t size, uint32_t alignment, uint32_t allocation_
+   uint32_t parent_address;
+   if (!parent_heap_->AllocRange(parent_heap_start, parent_heap_end, size, alignment,
+                                 allocation_type, protect, top_down, &parent_address)) {
+-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
++    static std::atomic<uint64_t> parent_failures{0};
++    const uint64_t failure = parent_failures.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (failure <= 8 || (failure & (failure - 1)) == 0)
++      REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap: "
++                   "failure {}, heap {:08X}, request {} bytes align {}", failure, heap_base_, size, alignment);
+     return false;
+   }
+ 
+@@ -2197,7 +2228,11 @@ bool PhysicalHeap::AllocFixed(uint32_t base_address, uint32_t size, uint32_t ali
+   // TODO(benvanik): flag for ensure-not-committed?
+   uint32_t parent_base_address = GetPhysicalAddress(base_address);
+   if (!parent_heap_->AllocFixed(parent_base_address, size, alignment, allocation_type, protect)) {
+-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
++    static std::atomic<uint64_t> parent_failures{0};
++    const uint64_t failure = parent_failures.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (failure <= 8 || (failure & (failure - 1)) == 0)
++      REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap: "
++                   "failure {}, heap {:08X}, request {} bytes align {}", failure, heap_base_, size, alignment);
+     return false;
+   }
+ 
+@@ -2235,7 +2270,11 @@ bool PhysicalHeap::AllocRange(uint32_t low_address, uint32_t high_address, uint3
+   uint32_t parent_address;
+   if (!parent_heap_->AllocRange(parent_low_address, parent_high_address, size, alignment,
+                                 allocation_type, protect, top_down, &parent_address)) {
+-    REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap");
++    static std::atomic<uint64_t> parent_failures{0};
++    const uint64_t failure = parent_failures.fetch_add(1, std::memory_order_relaxed) + 1;
++    if (failure <= 8 || (failure & (failure - 1)) == 0)
++      REXSYS_ERROR("PhysicalHeap::Alloc unable to alloc physical memory in parent heap: "
++                   "failure {}, heap {:08X}, request {} bytes align {}", failure, heap_base_, size, alignment);
+     return false;
+   }
+ 
 diff --git a/sdk/src/ui/switch_code_blocks.cpp b/sdk/src/ui/switch_code_blocks.cpp
 index c2eba53e..ec72febc 100644
 --- a/sdk/src/ui/switch_code_blocks.cpp

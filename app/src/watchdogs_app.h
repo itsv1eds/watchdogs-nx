@@ -8,6 +8,7 @@
 #include <rex/filesystem.h>
 #include <stdexcept>
 #if BANJO_RENUT_RENDERER
+#include "renut_engine/dlc_install.h"
 #include "renut_engine/gpu/overlay/app_integration.h"
 #include "renut_engine/gpu/banjo_renut_capture.h"
 #include "native/nfsmw_nativo_captura.h"
@@ -38,6 +39,7 @@ class WatchdogsApp : public rex::ReXApp {
   std::optional<rex::PathConfig> OnFinalizePaths(
       const rex::PathConfig& paths,
       std::function<void(rex::PathConfig)> resume) override {
+    renut::dlc::SetUserDataRoot(paths.user_data_root);
     if (!renut::gpu::StartRenderer(app_context(), [this] { return imgui_drawer(); }))
       throw std::runtime_error("Watch Dogs renderer initialization failed");
     return rex::ReXApp::OnFinalizePaths(paths, std::move(resume));
@@ -49,6 +51,7 @@ class WatchdogsApp : public rex::ReXApp {
   }
 
   void OnPostSetup() override {
+    renut::dlc::InstallPackages(runtime());
     nfsmw::captura::Arrancar(nfsmw::captura::Capturador(
         [](rex::ui::RawImage& image) { return renut::gpu::CaptureFrame(image); }));
   }
