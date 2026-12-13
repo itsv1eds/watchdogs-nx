@@ -1,8 +1,16 @@
 # Development status
 
-Last reviewed: **2026-12-09**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
+Last reviewed: **2026-12-13**. This page reports evidence from local development and physical Switch testing, not a claim of full campaign playability.
 
 ## Latest hardware evidence and builds
+
+### Run 039 (staged): `VibePorter/Blume` renderer optimizations — suffix fetch cache, batched uploads, and DoF sharpness fix (2026-12-13)
+
+Following Run 038 testing (which improved stability/stutter with the 17.2 MB ZSTD v2 DKSH cache), Run 039 ports three high-impact Watch Dogs Disrupt renderer improvements from [VibePorter/Blume](https://github.com/VibePorter/Blume):
+- **Suffix-reusing vertex fetch cache (`draw.cpp`):** Keys `FetchPoolEntry` by `(end = src + size, phase = start % 16)` (`8,192` slots) so Watch Dogs' 16-byte-stepped fetch bindings into the same guest buffer reuse a single cached copy instead of copying `572 MB/s`.
+- **Batched texture uploads (`video.{h,cpp}`, `textures.{h,cpp}`, `renut_batched_uploads = true`):** Records non-RT texture uploads into a companion command list executed before the main list behind a single barrier.
+- **Depth-of-Field sharpness fix (`shader_library.cpp`, `renut_wd_dof_coc_epsilon = true`):** Patches the `0.001f → 0.03f` floor literal in Watch Dogs' 6 CoC shaders at startup so in-focus world geometry is no longer blurred by 8-bit alpha rounding (`127` vs `128`).
+- **Verification:** Rebuilt `out/switch/watchdogs.nro` cleanly (`0` errors, SHA-256 `7c75e40f3b6d5abdbaadc08ac28c6ddbb56aeff0e7aa2598542c38271e8545b7`), regenerated `patches/renut-disrupt-renderer.patch`, credited `VibePorter/Blume` in `THIRD_PARTY.md` and `README.md`, and passed `tools/check_public_tree.py`. Physical Switch testing is pending.
 
 ### Run 037 hardware verification & Run 038 (staged): ZSTD v2 DKSH cache + full generic precompile + spinlock fix (2026-12-09)
 

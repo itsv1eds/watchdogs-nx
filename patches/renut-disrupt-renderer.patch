@@ -126,6 +126,222 @@ index 2d1b0baf..bf1ad4a5 100644
  }
  
  } // namespace renut::dlc
+diff --git a/app/src/renut_engine/gpu/backend/video.cpp b/app/src/renut_engine/gpu/backend/video.cpp
+index 071a480e..0322a035 100644
+--- a/app/src/renut_engine/gpu/backend/video.cpp
++++ b/app/src/renut_engine/gpu/backend/video.cpp
+@@ -908,9 +908,35 @@ void WaitSlotLocked(VideoState &s, uint32_t slot) {
+   gpu_profile::Collect(s, slot);
+   // banjo-nx (2026-10-19, banjo_deko3d_kick_submit): every list of the slot's frame has run: its kick lists are free.
+   s.kick_lists_used[slot] = 0;
++  s.upload_lists_used[slot] = 0;  // Credit: VibePorter/Blume (renut_batched_uploads)
+   s.slot_list[slot] = nullptr;
+ }
+ 
++// Credit: VibePorter/Blume (renut_batched_uploads): end the open list's upload companion with a single barrier
++// covering every texture it uploaded, or return nullptr if none was opened.
++plume::RenderCommandList *EndUploadListLocked(VideoState &s) {
++  plume::RenderCommandList *list = s.upload_open;
++  if (!list)
++    return nullptr;
++  list->barriers(plume::RenderBarrierStage::COPY | plume::RenderBarrierStage::GRAPHICS,
++                 plume::RenderTextureBarrier(s.upload_last, plume::RenderTextureLayout::SHADER_READ));
++  list->end();
++  s.upload_open = nullptr;
++  s.upload_last = nullptr;
++  s.upload_waited = false;
++  return list;
++}
++
++uint32_t WithUploads(const plume::RenderCommandList *upload, const plume::RenderCommandList *main,
++                     const plume::RenderCommandList **out) {
++  uint32_t n = 0;
++  if (upload)
++    out[n++] = upload;
++  if (main)
++    out[n++] = main;
++  return n;
++}
++
+ void WaitAllSubmitted(VideoState &s) {
+   // Oldest slot first, so its memexport results land before newer ones.
+   for (uint32_t k = 1; k <= kFramesInFlight; ++k) {
+@@ -933,11 +959,14 @@ void SubmitAndWaitLocked(VideoState &s) {
+   banjo::renut_gpu::record::Drain();  // banjo-nx (banjo_renut_record_worker): played on the real list first
+   plume::RenderCommandList *current = SlotList(s, cur);
+   current->end();
++  plume::RenderCommandList *current_upload = EndUploadListLocked(s);  // Credit: VibePorter/Blume (renut_batched_uploads)
+   PublishAll(s, cur);  // banjo-nx: banjo_renut_upload_cached (and the cleaner's ranges, 2026-10-19)
+   // banjo-nx (2026-10-19, banjo_deko3d_kick_submit): the list ended at the last kick first.
+-  const plume::RenderCommandList *lists[] = {s.pending_list ? s.pending_list : current, current};
+-  const uint32_t count = s.pending_list ? 2 : 1;
++  const plume::RenderCommandList *lists[4];
++  uint32_t count = WithUploads(s.pending_upload, s.pending_list, lists);
++  count += WithUploads(current_upload, current, lists + count);
+   s.pending_list = nullptr;
++  s.pending_upload = nullptr;
+   s.queue->executeCommandLists(lists, count, nullptr, 0, nullptr, 0, s.fences[cur].get());
+   {
+     render_thread::WaitScope wait;
+@@ -947,6 +976,7 @@ void SubmitAndWaitLocked(VideoState &s) {
+   // The slot's upload ring and retired objects stay: the rest of the frame
+   // records into the same slot. banjo-nx: every list of it has run, so its first list is free again.
+   s.kick_lists_used[cur] = 0;
++  s.upload_lists_used[cur] = 0;
+   s.slot_list[cur] = nullptr;
+   s.command_list = banjo::renut_gpu::record::Wrap(s.command_lists[cur].get());
+   s.command_list->begin();
+@@ -964,13 +994,16 @@ void SubmitAndAdvance(VideoState &s, plume::RenderCommandSemaphore *wait,
+     banjo::renut_gpu::record::Drain();  // banjo-nx (banjo_renut_record_worker)
+     plume::RenderCommandList *current = SlotList(s, cur);
+     current->end();
++    plume::RenderCommandList *current_upload = EndUploadListLocked(s);  // Credit: VibePorter/Blume (renut_batched_uploads)
+     s.list_open = false;
+     s.command_list = nullptr;
+     PublishAll(s, cur);  // banjo-nx: banjo_renut_upload_cached (and the cleaner's ranges, 2026-10-19)
+     // banjo-nx (2026-10-19, banjo_deko3d_kick_submit): the list ended at the last kick first.
+-    const plume::RenderCommandList *lists[] = {s.pending_list ? s.pending_list : current, current};
+-    const uint32_t count = s.pending_list ? 2 : 1;
++    const plume::RenderCommandList *lists[4];
++    uint32_t count = WithUploads(s.pending_upload, s.pending_list, lists);
++    count += WithUploads(current_upload, current, lists + count);
+     s.pending_list = nullptr;
++    s.pending_upload = nullptr;
+     plume::RenderCommandSemaphore *waits[] = {wait};
+     plume::RenderCommandSemaphore *signals[] = {signal};
+     s.queue->executeCommandLists(lists, count, wait ? waits : nullptr, wait ? 1 : 0,
+@@ -1208,7 +1241,8 @@ void Video::KickLocked() {
+       detail::RingCleaner::Instance().Wait(s.pending_ticket);
+     else
+       s.uploads[cur].Publish();
+-    const plume::RenderCommandList *lists[] = {s.pending_list};
++    const plume::RenderCommandList *lists[2];
++    const uint32_t count = detail::WithUploads(s.pending_upload, s.pending_list, lists);
+     // banjo-nx (2026-10-20, banjo_deko3d_latency_trim): a fence for each kick submission, how far the GPU has got.
+     plume::RenderCommandFence *fence = nullptr;
+ #if defined(PLUME_DEKO3D)
+@@ -1220,7 +1254,7 @@ void Video::KickLocked() {
+       fence = f.get();
+     }
+ #endif
+-    s.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence);
++    s.queue->executeCommandLists(lists, count, nullptr, 0, nullptr, 0, fence);
+ #if defined(PLUME_DEKO3D)
+     if (fence) {
+       t.last_kick[cur] = plume::Deko3DCopyFence(fence);
+@@ -1230,6 +1264,7 @@ void Video::KickLocked() {
+     detail::NoteGpuDoneSeenLocked((cur + kFramesInFlight - 1) % kFramesInFlight, false);
+ #endif
+     s.pending_list = nullptr;
++    s.pending_upload = nullptr;
+     banjo::renut_gpu::CountKickSubmit(0);
+   }
+   // The open list ends here when it holds enough draws; the frame goes on in a kick list of the slot.
+@@ -1249,6 +1284,7 @@ void Video::KickLocked() {
+   plume::RenderCommandList *current = detail::SlotList(s, cur);
+   current->end();
+   s.pending_list = current;
++  s.pending_upload = detail::EndUploadListLocked(s);  // Credit: VibePorter/Blume (renut_batched_uploads)
+   s.pending_ticket = detail::UseRingCleaner() ? ticket : 0;
+   ++s.kick_lists_used[cur];
+   s.slot_list[cur] = next.get();
+@@ -1276,14 +1312,16 @@ void Video::KickLocked() {
+         f = s.device->createCommandFence();
+       fence = f.get();
+     }
+-    const plume::RenderCommandList *lists[] = {s.pending_list};
+-    s.queue->executeCommandLists(lists, 1, nullptr, 0, nullptr, 0, fence);
++    const plume::RenderCommandList *lists[2];
++    const uint32_t count = detail::WithUploads(s.pending_upload, s.pending_list, lists);
++    s.queue->executeCommandLists(lists, count, nullptr, 0, nullptr, 0, fence);
+     if (fence) {
+       t.last_kick[cur] = plume::Deko3DCopyFence(fence);
+       ++t.kick_submits[cur];
+     }
+     detail::FirstGpuWorkLocked(cur);
+     s.pending_list = nullptr;
++    s.pending_upload = nullptr;
+     banjo::renut_gpu::CountKickSubmit(0);
+   }
+ #endif
+@@ -1293,6 +1331,46 @@ plume::RenderCommandList *Video::CommandListLocked() {
+   return State().command_list;
+ }
+ 
++// Credit: VibePorter/Blume (renut_batched_uploads): batch texture uploads into a companion list on deko3d.
++REXCVAR_DEFINE_BOOL(renut_batched_uploads, true, "Nuts&Bolts/Renderer",
++                    "deko3d (VibePorter/Blume): record a command list's texture uploads into a companion list "
++                    "submitted right before it behind one barrier instead of one barrier per upload");
++
++plume::RenderCommandList *Video::UploadListLocked(bool overwrites_used, plume::RenderTexture *texture) {
++  static const bool on = REXCVAR_GET(renut_batched_uploads);
++  auto &s = State();
++  if (!on || !IsDeko3D() || !s.list_open)
++    return nullptr;
++  const uint32_t cur = s.frame;
++  if (!s.upload_open) {
++    if (s.upload_lists_used[cur] >= VideoState::kUploadLists)
++      return nullptr;
++    std::unique_ptr<plume::RenderCommandList> &list = s.upload_lists[cur][s.upload_lists_used[cur]];
++    if (!list) {
++      list = s.queue->createCommandList();
++      if (!list)
++        return nullptr;
++    }
++    ++s.upload_lists_used[cur];
++    ++s.upload_lists_made;
++    list->begin();
++    s.upload_open = list.get();
++    s.upload_waited = false;
++  }
++  if (overwrites_used && !s.upload_waited) {
++    s.upload_open->barriers(plume::RenderBarrierStage::COPY, static_cast<const plume::RenderTextureBarrier *>(nullptr),
++                            0);
++    s.upload_waited = true;
++  }
++  s.upload_last = texture;
++  ++s.upload_copies;
++  return s.upload_open;
++}
++
++void Video::NoteInPlaceUploadLocked() {
++  ++State().upload_inplace;
++}
++
+ UploadRing &Video::UploadsLocked() {
+   auto &s = State();
+   return s.uploads[s.frame];
+diff --git a/app/src/renut_engine/gpu/backend/video.h b/app/src/renut_engine/gpu/backend/video.h
+index b628e597..73f90a5b 100644
+--- a/app/src/renut_engine/gpu/backend/video.h
++++ b/app/src/renut_engine/gpu/backend/video.h
+@@ -144,6 +144,16 @@ struct VideoState {
+   plume::RenderCommandList *pending_list = nullptr;
+   uint64_t pending_ticket = 0;
+   uint32_t list_draws = 0;
++  // Credit: VibePorter/Blume (renut_batched_uploads): companion command lists holding a list's texture uploads
++  // so they execute right before the main list behind a single barrier instead of stalling mid-list per upload.
++  static constexpr uint32_t kUploadLists = kKickLists + 2;
++  std::unique_ptr<plume::RenderCommandList> upload_lists[kFramesInFlight][kUploadLists];
++  uint32_t upload_lists_used[kFramesInFlight] = {};
++  plume::RenderCommandList *upload_open = nullptr;
++  plume::RenderCommandList *pending_upload = nullptr;
++  plume::RenderTexture *upload_last = nullptr;
++  bool upload_waited = false;
++  uint64_t upload_copies = 0, upload_inplace = 0, upload_lists_made = 0;
+   // Bumped each time a command list begins; bound state cached against an
+   // older value has to be set again.
+   uint64_t list_generation = 0;
+@@ -364,6 +374,9 @@ public:
+   static void KickLocked();
+   static void NoteDrawLocked();
+   static plume::RenderCommandList *CommandListLocked();
++  // Credit: VibePorter/Blume (renut_batched_uploads): open or reuse the current list's upload companion.
++  static plume::RenderCommandList *UploadListLocked(bool overwrites_used, plume::RenderTexture *texture);
++  static void NoteInPlaceUploadLocked();
+   static UploadRing &UploadsLocked();
+ 
+   static uint32_t AllocateTextureSlotLocked();
 diff --git a/app/src/renut_engine/gpu/banjo_renut_deko3d.cpp b/app/src/renut_engine/gpu/banjo_renut_deko3d.cpp
 index 29bedd21..4387725e 100644
 --- a/app/src/renut_engine/gpu/banjo_renut_deko3d.cpp
@@ -767,7 +983,7 @@ index e082b782..80b31de1 100644
    TagCounts &counts = set.counts;
    static const bool census = REXCVAR_GET(banjo_renut_diag_fast_census);
 diff --git a/app/src/renut_engine/gpu/render/draw.cpp b/app/src/renut_engine/gpu/render/draw.cpp
-index a430cf0e..99d9c940 100644
+index a430cf0e..d3e7df0c 100644
 --- a/app/src/renut_engine/gpu/render/draw.cpp
 +++ b/app/src/renut_engine/gpu/render/draw.cpp
 @@ -48,6 +48,7 @@ extern "C" char *fake_heap_end;  // libnx: the end of the malloc heap
@@ -811,7 +1027,177 @@ index a430cf0e..99d9c940 100644
        g_blur_color_write_last = target->write_seq;
        target->blur_inherit_checked = g_blur_color_write_last;
        // The draw path binds its own layout, pipeline, targets and viewport again.
-@@ -10330,7 +10335,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
+@@ -5563,9 +5568,13 @@ bool WholeRangeHeld(const u8 *data, size_t bytes, uint64_t &seen) {
+ // before. Entries are direct-mapped by (source, size); an entry another key takes is dropped (its span freed when the
+ // frame slot drains, so a draw recorded before still reads it).
+ // ---------------------------------------------------------------------------
++// Watch Dogs optimization (credit: VibePorter/Blume): key fetch-cache entries by (end = src + size, phase = start % 16)
++// instead of (src, size). Watch Dogs binds one guest buffer through dozens of fetch constants 16 bytes apart ending at
++// the same address; suffix hits reuse the existing copy at offset (src - e.start) with zero extra copies.
+ struct FetchPoolEntry {
+-  const u8 *src = nullptr;
+-  u32 size = 0;
++  const u8 *end = nullptr;
++  u32 phase = 0;
++  const u8 *start = nullptr;  // copied range is [start, end)
+   bool dynamic = false;
+   u32 drops = 0;
+   PoolSpan copy;
+@@ -5578,7 +5587,7 @@ struct FetchPoolEntry {
+   uint64_t exact_frame = UINT64_MAX;
+   uint64_t last_used = 0;  // g_stream_cache_frame
+ };
+-constexpr u32 kFetchPoolBits = 12;
++constexpr u32 kFetchPoolBits = 13;
+ FetchPoolEntry g_fetch_pool[1u << kFetchPoolBits];
+ uint64_t g_fetch_pool_draws = 0, g_fetch_pool_bytes_used = 0, g_fetch_pool_made = 0, g_fetch_pool_dropped = 0;
+ uint64_t g_fetch_pool_differ = 0, g_fetch_pool_held_bytes = 0;  // (held: the pool bytes now, the 10 s line's)
+@@ -5589,8 +5598,8 @@ bool FetchCacheOn(int ab) {
+   return on && ab != 47;
+ }
+ 
+-FetchPoolEntry &FetchPoolFor(const u8 *src, u32 size) {
+-  const uint64_t key = uint64_t(reinterpret_cast<uintptr_t>(src)) ^ (uint64_t(size) << 40);
++FetchPoolEntry &FetchPoolFor(const u8 *end, u32 phase) {
++  const uint64_t key = uint64_t(reinterpret_cast<uintptr_t>(end)) ^ (uint64_t(phase) << 59);
+   return g_fetch_pool[(key * 0x9E3779B97F4A7C15ull) >> (64 - kFetchPoolBits)];
+ }
+ 
+@@ -5604,60 +5613,81 @@ void DropFetchCopy(FetchPoolEntry &e) {
+   ++g_fetch_pool_dropped;
+ }
+ 
+-// The kept copy of [src, src + size) for this interval: proven (ProveStreamCopy's rule) or made now; null for none.
+-const FetchPoolEntry *FetchPoolCopy(const u8 *src, u32 size) {
+-  FetchPoolEntry &e = FetchPoolFor(src, size);
+-  if (e.src != src || e.size != size) {
++// The kept copy covering [src, src + size) for this interval: proven or made now; null for none.
++// On success, out_offset receives the byte offset inside the pool chunk for 'src'.
++const FetchPoolEntry *FetchPoolCopy(const u8 *src, u32 size, u32 &out_offset) {
++  const u8 *end = src + size;
++  const u32 phase = u32(reinterpret_cast<uintptr_t>(src) & 15u);
++  FetchPoolEntry &e = FetchPoolFor(end, phase);
++  if (e.end != end || e.phase != phase) {
+     DropFetchCopy(e);
+     e = {};
+-    e.src = src;
+-    e.size = size;
++    e.end = end;
++    e.phase = phase;
++    e.start = src;
+   }
+   if (e.last_used != g_stream_cache_frame)  // banjo-nx (2026-10-28, render-thread round): only when it changes
+     e.last_used = g_stream_cache_frame;
+   if (e.copy) {
+-    if (e.proven_flush == g_flush_serial)
+-      return &e;
+-    if (CardsProve(src, size, e.proven_flush, e.hash)) {
+-      e.proven_flush = g_flush_serial;
+-      return &e;
+-    }
+-    const bool same = ExactHash(src, size) == e.hash;
+-    banjo::renut_gpu::CountExactCheck(size, !same, e.exact_frame == g_stream_cache_frame);
+-    e.exact_frame = g_stream_cache_frame;
+-    if (same) {
+-      e.proven_flush = g_flush_serial;
+-      return &e;
++    if (src >= e.start) {
++      const u32 span_size = u32(e.end - e.start);
++      if (e.proven_flush == g_flush_serial) {
++        out_offset = u32(e.copy.offset + size_t(src - e.start));
++        return &e;
++      }
++      if (CardsProve(e.start, span_size, e.proven_flush, e.hash)) {
++        e.proven_flush = g_flush_serial;
++        out_offset = u32(e.copy.offset + size_t(src - e.start));
++        return &e;
++      }
++      const bool same = ExactHash(e.start, span_size) == e.hash;
++      banjo::renut_gpu::CountExactCheck(span_size, !same, e.exact_frame == g_stream_cache_frame);
++      e.exact_frame = g_stream_cache_frame;
++      if (same) {
++        e.proven_flush = g_flush_serial;
++        out_offset = u32(e.copy.offset + size_t(src - e.start));
++        return &e;
++      }
++      DropFetchCopy(e);
++      e.seen = UINT64_MAX;
++      e.start = src;
++      e.dynamic = ++e.drops >= kMaxCacheDrops;
++      return nullptr;
+     }
++    // Requested fetch starts earlier than the cached suffix: widen the copy to [src, end).
+     DropFetchCopy(e);
++    e.start = src;
+     e.seen = UINT64_MAX;
+-    e.dynamic = ++e.drops >= kMaxCacheDrops;
+-    return nullptr;
+   }
++  if (src < e.start)
++    e.start = src;
++  const u8 *copy_src = e.start;
++  const u32 copy_size = u32(e.end - copy_src);
+   if (e.dynamic || e.looked == g_flush_serial || !banjo::renut_gpu::StoreCardsOn() ||
+       !banjo::renut_gpu::ExactStreamsOn())
+     return nullptr;
+-  if (!WholeRangeHeld(src, size, e.seen)) {
++  if (!WholeRangeHeld(copy_src, copy_size, e.seen)) {
+     e.looked = g_flush_serial;
+     return nullptr;
+   }
+-  if (g_stream_cache_bytes + size > banjo::renut_gpu::StreamCacheMaxBytes(kStreamCacheMaxBytes)) {
++  if (g_stream_cache_bytes + copy_size > banjo::renut_gpu::StreamCacheMaxBytes(kStreamCacheMaxBytes)) {
+     ++g_stream_cache_refused;
+     e.looked = g_flush_serial;
+     return nullptr;
+   }
+-  const PoolSpan copy = g_copy_pool.Allocate(size);
++  const PoolSpan copy = g_copy_pool.Allocate(copy_size);
+   if (!copy)
+     return nullptr;
+-  std::memcpy(copy.cpu, src, size);
++  std::memcpy(copy.cpu, copy_src, copy_size);
+   e.copy = copy;
+   e.base = copy.buffer->getDeviceAddress();
+   e.chunk_bytes = g_copy_pool.ChunkBytes(copy.chunk);
+-  e.hash = banjo::renut_gpu::ContentHash64(src, size);
++  e.hash = banjo::renut_gpu::ContentHash64(copy_src, copy_size);
+   e.proven_flush = g_flush_serial;  // the cards held from 'seen' to now
+   g_stream_cache_bytes += copy.size;
+   g_fetch_pool_held_bytes += copy.size;
+-  g_fetch_pool_made += size;
++  g_fetch_pool_made += copy_size;
++  out_offset = u32(e.copy.offset + size_t(src - copy_src));
+   return &e;
+ }
+ 
+@@ -6793,7 +6823,8 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
+     // banjo-nx (2026-10-28, cache-miss audit 2): the fetch cache's entry for it (FetchPoolCopy's first load was a miss
+     // at most fetch draws) and the cards its proof reads, while the other copies are gathered.
+     if (c.size && !(index == up_fetch_index && call.up_vertices)) {
+-      const char *pe = reinterpret_cast<const char *>(&FetchPoolFor(c.src, c.size));
++      const char *pe = reinterpret_cast<const char *>(
++          &FetchPoolFor(c.src + c.size, u32(reinterpret_cast<uintptr_t>(c.src) & 15u)));
+       __builtin_prefetch(pe);
+       __builtin_prefetch(pe + 64);  // (its cards no longer: trimmed after the d4 profile)
+     }
+@@ -6831,12 +6862,13 @@ UploadAllocation UploadVertexFetchData(const GuestDevice &device, const DrawCall
+         all = false;
+         break;
+       }
+-      const FetchPoolEntry *e = FetchPoolCopy(c.src, c.size);
++      u32 fetch_off = 0;
++      const FetchPoolEntry *e = FetchPoolCopy(c.src, c.size, fetch_off);
+       all = e && (chunk == UINT32_MAX || e->copy.chunk == chunk);
+       if (all) {
+         // (values now: a later buffer of this draw may take the same entry)
+         chunk = e->copy.chunk;
+-        offsets[i] = u32(e->copy.offset);
++        offsets[i] = fetch_off;
+         base = e->base;
+         chunk_bytes = e->chunk_bytes;
+         chunk_cpu = e->copy.cpu - e->copy.offset;
+@@ -10330,7 +10362,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
    // The targets gathered again (stage 2) when their words changed, a target was built, retired or rebound since
    // (the surface epoch), or the draw before's depth target was left out (DropSmallerDepth, which reads the depth
    // control) and the depth control may have changed.
@@ -820,7 +1206,7 @@ index a430cf0e..99d9c940 100644
                                 (f.targets.depth_dropped && (fields & kFieldViewPackets));
    if (cfg.draw_log || cfg.census || banjo::renut_gpu::ResolveTraceOn() || g_dump_fetch)
      return FastMiss(kFastDiag);
-@@ -10519,7 +10524,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
+@@ -10519,7 +10551,7 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
    } else if (targets_changed) {
      if (!GatherTargets(device, gathered))
        return FastMiss(kFastFields);
@@ -829,7 +1215,7 @@ index a430cf0e..99d9c940 100644
        DropSmallerDepth(device, gathered, vs->hash, device_ps ? device_ps->hash : 0);
    }
    const Targets &targets = targets_changed ? gathered : f.targets;
-@@ -11220,6 +11225,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
+@@ -11220,6 +11252,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
      if ((f.kp_hot.color_mask >> (4 * i)) & 0xF) {
        ++targets.colors[i]->writes;
        targets.colors[i]->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
@@ -838,7 +1224,7 @@ index a430cf0e..99d9c940 100644
        targets.colors[i]->blur_draw_seq = g_surface_write_seq;  // blur-nx (2026-11-10, port 76; its key 216)
        g_blur_color_write_last = g_surface_write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
      }
-@@ -11236,6 +11243,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
+@@ -11236,6 +11270,8 @@ int FastDrawLocked(const u8 *device_state, const DrawCall &call, const ReplayCon
      }
    }
    ++s.list_draws;  // Video::NoteDrawLocked
@@ -847,7 +1233,7 @@ index a430cf0e..99d9c940 100644
    if (geometry.indexed) {
      // banjo-nx (2026-10-27, render thread night, A/B 38): a whole index copy is a piece of a pool chunk: the chunk bound at
      // its start and the copy's place given as the first index, so the draws of every copy in one chunk keep one binding
-@@ -12254,7 +12263,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -12254,7 +12290,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    };
    // banjo-nx (2026-10-26, Unleashed-style step 1): the words compared only when the recording said they changed.
    if (targets_reuse_on && chain.seq && chain.seq == g_targets_reuse.seq + 1 &&
@@ -857,7 +1243,7 @@ index a430cf0e..99d9c940 100644
      targets_reused = true;
      for (u32 i = 0; targets_reused && i <= d3d::kMaxRenderTargets; ++i) {
        u32 words[3];
-@@ -12304,7 +12314,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -12304,7 +12341,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
    // as large as its smallest attachment, so it is left out when the draw neither tests nor writes depth or stencil
    // (RB_DEPTHCONTROL bits 0-1; with the Z test off the GPU writes no depth either): the emulator's draw logs of the HUD
    // show 00708734, 00700040 and 00700060 only.
@@ -866,7 +1252,7 @@ index a430cf0e..99d9c940 100644
      DropSmallerDepth(device, targets, vs->hash, ps ? ps->hash : 0);
    // banjo-nx (2026-10-20, NOT exact, banjo_renut_fur_shells = N > 1, the user's call): the fur family's meshes are drawn
    // once a shell, shell by shell (each shell draws every part of the body: RenderDoc of Ryujinx shows the same four
-@@ -13284,6 +13294,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -13284,6 +13321,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
      if ((key.color_mask >> (4 * i)) & 0xF) {
        ++targets.colors[i]->writes;
        targets.colors[i]->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
@@ -875,7 +1261,7 @@ index a430cf0e..99d9c940 100644
        targets.colors[i]->blur_draw_seq = g_surface_write_seq;  // blur-nx (2026-11-10, port 76; its key 216)
        g_blur_color_write_last = g_surface_write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
      }
-@@ -13307,6 +13319,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
+@@ -13307,6 +13346,8 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
      UnleashedCensusDraw(device, call, texture_mask, declaration->layout.used_mask, prefetch_streams,
                          prefetch_stream_count, prefetch_indexed ? &prefetch_index : nullptr);
    Video::NoteDrawLocked();  // banjo-nx (2026-10-19, banjo_deko3d_kick_submit): the open list's draws
@@ -884,7 +1270,7 @@ index a430cf0e..99d9c940 100644
    // sasrt-nx (2026-11-08, sasrt_gpu_exp_export_twice): a memexport draw drawn twice (the second writes the same bytes).
    static const bool export_twice = REXCVAR_GET(sasrt_gpu_exp_export_twice);
    for (int pass = 0; pass < (export_count && export_twice ? 2 : 1); ++pass) {
-@@ -13369,23 +13383,380 @@ void ReleaseCacheCopiesLocked(uint32_t slot) {
+@@ -13369,23 +13410,380 @@ void ReleaseCacheCopiesLocked(uint32_t slot) {
  // small readback buffer after the resolve and written to its guest memory (big-endian, as the CPU's lfs reads it) when the
  // slot's fence is waited, a frame or two later, with the slot's memexport results: the game locks a texture of its ring a
  // frame behind.
@@ -1268,7 +1654,7 @@ index a430cf0e..99d9c940 100644
    std::vector<ResolveReadback> &list = g_resolve_readbacks[s.frame];
    if (list.size() >= kReadbackCount)
      return;
-@@ -13400,7 +13771,9 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
+@@ -13400,7 +13798,9 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
    // engine, from the texture as the resolve left it (in the read layout): a wait for the 3D engine and the L2 written back
    // for the CPU (Deko3DFlushL2) instead of the copy layout's full barriers on both sides of a copy-engine copy. The
    // same 32 bits land at the same place.
@@ -1279,7 +1665,7 @@ index a430cf0e..99d9c940 100644
        sasrt::gpu_round::On(sasrt::gpu_round::kTexelReadback)) {
      std::unique_ptr<plume::RenderDescriptorSet> &set = s.texel_readback_set[s.frame];
      if (!set || s.texel_readback_set_buffer[s.frame] != buffer) {
-@@ -13430,7 +13803,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
+@@ -13430,7 +13830,7 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
          sasrt::gpu_round::Count(sasrt::gpu_round::kFenceFlush);
        else
          plume::Deko3DFlushL2(cmd);
@@ -1288,7 +1674,7 @@ index a430cf0e..99d9c940 100644
        sasrt::gpu_round::Count(sasrt::gpu_round::kTexelReadback);
        g_bound.pipeline = nullptr;
        g_bound.framebuffer = nullptr;
-@@ -13441,14 +13814,15 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
+@@ -13441,14 +13841,15 @@ void QueueResolveReadbackLocked(VideoState &s, HostTexture *dest, uint32_t slice
    TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_SOURCE);
    const plume::RenderBox box(0, 0, 1, 1);
    s.command_list->copyTextureRegion(
@@ -1306,7 +1692,7 @@ index a430cf0e..99d9c940 100644
    std::vector<ResolveReadback> &list = g_resolve_readbacks[slot];
    if (list.empty())
      return;
-@@ -13456,17 +13830,57 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
+@@ -13456,17 +13857,57 @@ void CompleteResolveReadbacksLocked(uint32_t slot) {
    const plume::RenderRange range(0, uint64_t(kReadbackStride) * kReadbackCount);
    if (const auto *data = buffer ? static_cast<const u8 *>(buffer->map(0, &range)) : nullptr) {
      for (const ResolveReadback &r : list) {
@@ -1373,7 +1759,7 @@ index a430cf0e..99d9c940 100644
        }
      }
      buffer->unmap();
-@@ -14197,7 +14611,9 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -14197,7 +14638,9 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
      return;
    // banjo-nx (2026-10-21, internal resolution): colour and depth targets of different scales (the HUD's UI target with
    // the scene's depth, the post-processing buffers at 1x with it) cleared one at a time, each at its own scale.
@@ -1384,7 +1770,7 @@ index a430cf0e..99d9c940 100644
      Targets colors = t;
      colors.depth = nullptr;
      if (flags & 0xF)
-@@ -14270,6 +14686,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -14270,6 +14713,8 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
      ++c->writes;  // banjo-nx (banjo_renut_resolve_skip)
      NoteSiblingClear(*c, host_rect);  // vivapinata-nx (2026-11-11, vivapinata_resolve_from_sibling)
      c->write_seq = ++g_surface_write_seq;  // sasrt-nx: the EDRAM depth restore
@@ -1393,7 +1779,7 @@ index a430cf0e..99d9c940 100644
      g_blur_color_write_last = c->write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
      g_clears_whole += is_whole;
      if (repeat)
-@@ -14346,6 +14764,12 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
+@@ -14346,6 +14791,12 @@ void ClearTargets(const Targets &t, u32 flags, const plume::RenderRect &rect, co
        continue;
      const plume::RenderRect alias_host = ScaleRect(alias_rect, a.scale);
      ++alias->writes;  // banjo-nx (banjo_renut_resolve_skip)
@@ -1406,7 +1792,7 @@ index a430cf0e..99d9c940 100644
      NoteSiblingClear(*alias, alias_host);  // vivapinata-nx (2026-11-11, vivapinata_resolve_from_sibling)
      alias->clear_known = false;  // banjo-nx (banjo_renut_clear_repeat): not followed through aliases
      cmd->clearColor(0, clear_color, &alias_host, 1);
-@@ -14468,7 +14892,7 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
+@@ -14468,7 +14919,7 @@ bool ResolveDepth(HostSurface *surface, HostTexture *dest, const ClearRect &src,
  // blur-nx (2026-11-10, port 76; its keys 212 and 219): 'convert', a destination ResolveTarget kept in another format;
  // 'color_scale', the resolve's exponent bias as 2^bias.
  bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
@@ -1415,7 +1801,7 @@ index a430cf0e..99d9c940 100644
  // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): colour formats a converting draw writes and
  // reads exactly (textures.cpp has the same list for ResolveTarget; R10G10B10A2_UNORM: port 75's 2_10_10_10).
  static bool ConvertibleResolveFormat(plume::RenderFormat f) {
-@@ -14761,8 +15185,7 @@ bool ResolveFixed16Locked(HostSurface *surface, HostTexture *dest, const plume::
+@@ -14761,8 +15212,7 @@ bool ResolveFixed16Locked(HostSurface *surface, HostTexture *dest, const plume::
    return true;
  }
  
@@ -1425,7 +1811,7 @@ index a430cf0e..99d9c940 100644
  bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
    auto &s = State();
    // renut-ultimate: a resolve handed over in this target's image is drawn out first; the restore writes the image.
-@@ -14776,47 +15199,75 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
+@@ -14776,47 +15226,75 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
    }
    struct Entry {
      plume::RenderFormat format = plume::RenderFormat::UNKNOWN;
@@ -1532,7 +1918,7 @@ index a430cf0e..99d9c940 100644
    plume::RenderCommandList *cmd = s.command_list;
    TransitionSurfaceLocked(color, plume::RenderTextureLayout::SHADER_READ);
    TransitionSurfaceLocked(depth, plume::RenderTextureLayout::DEPTH_WRITE);
-@@ -14825,25 +15276,36 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
+@@ -14825,25 +15303,36 @@ bool RestoreDepthFromColorLocked(HostSurface *depth, HostSurface *color) {
    const uint32_t h = depth->scale.Size(std::min(depth->height, color->height));
    cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(w), float(h), 0.0f, 1.0f));
    cmd->setScissors(plume::RenderRect(0, 0, int32_t(w), int32_t(h)));
@@ -1581,7 +1967,7 @@ index a430cf0e..99d9c940 100644
    ++depth->writes;
    depth->write_seq = ++g_surface_write_seq;
    // The draw path binds its own layout, pipeline, targets and viewport again.
-@@ -14954,7 +15416,8 @@ bool DrawSampleGridResolveLocked(HostSurface *grid, HostTexture *dest, const plu
+@@ -14954,7 +15443,8 @@ bool DrawSampleGridResolveLocked(HostSurface *grid, HostTexture *dest, const plu
  // renut-ultimate (2026-11-13, sasrt-nx's sasrt_gpu_diag_resolve_split): 'split_surface', DrawResolveCopy's source with
  // the split diagnostic on (its parts 1 and 2 are marked here, part 0 there); null for none (the staging sources).
  bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
@@ -1591,7 +1977,7 @@ index a430cf0e..99d9c940 100644
    auto &s = State();
    if (source_slot == kInvalidDescriptor || !s.resolve_copy_ps || !dest->texture || !dest->render_target)
      return false;
-@@ -15004,6 +15467,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
+@@ -15004,6 +15494,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
    push.translate[1] = float(rect.top - int32_t(host_y));
    push.texture_index = source_slot;
    push.sampler_index = kPointClampSamplerSlot;
@@ -1599,7 +1985,7 @@ index a430cf0e..99d9c940 100644
    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
    cmd->drawInstanced(3, 1, 0, 0);
    if (split) [[unlikely]]
-@@ -15018,7 +15482,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
+@@ -15018,7 +15509,7 @@ bool DrawCopyFromSlotLocked(uint32_t source_slot, HostTexture *dest, const plume
  }
  
  bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::RenderRect &rect, uint32_t host_x,
@@ -1608,7 +1994,7 @@ index a430cf0e..99d9c940 100644
    auto &s = State();
    // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): 'convert', a destination kept in another
    // format (ResolveTarget): the texel load gives the source's values, the target's format stores them.
-@@ -15035,7 +15499,8 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+@@ -15035,7 +15526,8 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
    if (split) [[unlikely]]
      gpu_profile::Mark(s, SasrtResolvePartLabel(surface, 0));
    TransitionSurfaceLocked(surface, plume::RenderTextureLayout::SHADER_READ);
@@ -1618,7 +2004,7 @@ index a430cf0e..99d9c940 100644
  }
  
  // halo3-nx (2026-11-03): a resolve about to read 'surface', when another format's target over the same EDRAM view was drawn to
-@@ -15044,23 +15509,33 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
+@@ -15044,23 +15536,33 @@ bool DrawResolveCopy(HostSurface *surface, HostTexture *dest, const plume::Rende
  // read a target nothing had drawn to. The floats are encoded into it as the console stores them. Other pairs are reported once.
  void SyncColorViewLocked(HostSurface *surface) {
    static std::vector<HostSurface *> aliases;
@@ -1659,7 +2045,7 @@ index a430cf0e..99d9c940 100644
      return;
    }
    // renut-ultimate: a resolve handed over in this target's image is drawn out first; the encode writes the image.
-@@ -15111,10 +15586,19 @@ void SyncColorViewLocked(HostSurface *surface) {
+@@ -15111,10 +15613,19 @@ void SyncColorViewLocked(HostSurface *surface) {
    push.param0 = std::ldexp(1.0f, int32_t(latest->color_info_word << 6) >> 26);
    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
    cmd->drawInstanced(3, 1, 0, 0);
@@ -1679,7 +2065,7 @@ index a430cf0e..99d9c940 100644
    g_blur_color_write_last = surface->write_seq;  // blur-nx (2026-11-11, port 76; its key 220)
    // The draw path binds its own layout, pipeline, targets and viewport again.
    g_bound.framebuffer = nullptr;
-@@ -15421,12 +15905,20 @@ static uint64_t ResolveSignature(const HostSurface *surface, const ClearRect &sr
+@@ -15421,12 +15932,20 @@ static uint64_t ResolveSignature(const HostSurface *surface, const ClearRect &sr
  
  // blur-nx (2026-11-13, M-35): draw.h kResolveTargetWords.
  static_assert(d3d::kDeviceOffsetDepthStencil == d3d::kDeviceOffsetRenderTargets + 16);
@@ -1702,7 +2088,7 @@ index a430cf0e..99d9c940 100644
  }
  
  void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *source_rect,
-@@ -15458,7 +15950,9 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15458,7 +15977,9 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
    const u32 source = flags & 7;
    // blur-nx (2026-11-13, M-35): word 4 is the depth-stencil surface (kDeviceOffsetDepthStencil), as before.
    const u32 source_va = targets[source];
@@ -1713,7 +2099,7 @@ index a430cf0e..99d9c940 100644
    // sasrt-nx (2026-11-09, sasrt_gpu_diag_profile_vs; the fourth round): with the shaders' breakdown, each resolve's own
    // label: its source's size and format, colour or depth, and whether it clears after.
    if (surface && banjo::renut_gpu::DiagGpuShadersOn() && SasrtProfileVsOn() && gpu_profile::Timed()) [[unlikely]] {
-@@ -15590,14 +16084,15 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15590,14 +16111,15 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
        }
      } else if (HostTexture *dest = GetResolveTextureLocked(dest_texture_va, surface->format,
                                                             surface->scale, dest_format,
@@ -1731,7 +2117,7 @@ index a430cf0e..99d9c940 100644
        // sasrt-nx (2026-11-08, sasrt_gpu_diag_export_order): R<target w>x<h>f<host format>[<rect>]><texture w>x<h>f<host
        // format, guest format>@<x>,<y> (l: a level or slice; x: ResolveCopyPossible says no; s: stacked or not 2D)
        if (SasrtOrderEvery() > 0 && g_sasrt_order.on && fits) [[unlikely]]
-@@ -15639,8 +16134,10 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15639,8 +16161,10 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
          const uint32_t host_y = uint32_t(surface->scale.Coord(dest_y));
          // At a fractional scale the source rect, rounded at its own edges, can
          // pass the destination's host size by a texel.
@@ -1744,7 +2130,7 @@ index a430cf0e..99d9c940 100644
          const plume::RenderRect dest_rect(int32_t(host_x), int32_t(host_y),
                                            int32_t(host_x) + (rect.right - rect.left),
                                            int32_t(host_y) + (rect.bottom - rect.top));
-@@ -15666,7 +16163,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15666,7 +16190,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
          // cannot scale): a single-sampled source straight from its view, a multisampled one through a staging image of its
          // own format (resolved whole by the API).
          uint32_t biased_slot = kInvalidDescriptor;
@@ -1753,7 +2139,7 @@ index a430cf0e..99d9c940 100644
            if (!multisampled) {
              biased_slot = SurfaceSampleSlotLocked(surface);
              if (biased_slot != kInvalidDescriptor)
-@@ -15689,15 +16186,48 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15689,15 +16213,48 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                        surface->width, surface->height, exp_bias, exp_scale,
                        grid_alias || biased_slot != kInvalidDescriptor ? "" : ": not drawable here, copied without it");
          }
@@ -1804,7 +2190,7 @@ index a430cf0e..99d9c940 100644
          } else if (dest->host_format != surface->format) {
            // blur-nx (2026-11-10, port 76; its key 212: blur_renut_resolve_keep_dest): a destination kept in another format
            // (ResolveTarget): its part written by a draw that converts.
-@@ -15708,7 +16238,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15708,7 +16265,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                          "{})", dest_texture_va, u32(dest->host_format), u32(surface->format), dest_level, dest_slice);
              dest->resolve_signature = 0;
            }
@@ -1813,7 +2199,7 @@ index a430cf0e..99d9c940 100644
                                      ((slice != 0 || z != 0) && banjo::renut_gpu::MsSliceResolveOn()))) {
            // blur-nx (2026-11-11, port 76; its key 221: blur_renut_ms_slice_resolve): also a slice or depth other than 0 (a
            // cube face, an array layer): plume's region resolve writes slice 0 only, so the staging image and a copy into
-@@ -15728,7 +16258,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15728,7 +16285,7 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
              const plume::RenderBox box(dest_rect.left, dest_rect.top, dest_rect.right,
                                         dest_rect.bottom);
              cmd->copyTextureRegion(
@@ -1822,7 +2208,7 @@ index a430cf0e..99d9c940 100644
                  plume::RenderTextureCopyLocation::Subresource(staging->texture.get()), host_x,
                  host_y, z, &box);
            }
-@@ -15817,10 +16347,11 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15817,10 +16374,11 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
                sib.bottom = rect.bottom;
              }
            }
@@ -1836,7 +2222,7 @@ index a430cf0e..99d9c940 100644
                     DrawResolveCopy(surface, dest, rect, host_x, host_y)) {
            // banjo-nx (2026-10-18): drawn, not copied (deko3d).
          } else {
-@@ -15828,12 +16359,13 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15828,12 +16386,13 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
            TransitionTextureLocked(dest, plume::RenderTextureLayout::COPY_DEST);
            const plume::RenderBox box(rect.left, rect.top, rect.right, rect.bottom);
            cmd->copyTextureRegion(
@@ -1852,7 +2238,7 @@ index a430cf0e..99d9c940 100644
          if (dest->extra_levels && LazyResolveMipsOn()) {
            // banjo-nx (2026-10-28, banjo_renut_lazy_resolve_mips; from sa2-nx): made where they are read
            // (FlushResolveMipsLocked), or before level 0 is written another way. Every way a draw takes a texture's words
-@@ -15887,7 +16419,9 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
+@@ -15887,7 +16446,9 @@ void ResolveTargetsLocked(const u32 *targets, u32 flags, const ClearRect *source
      // RePowered (MaxDeadBear, BiRabittoh; MIT).
      const u32 other_flags = surface->depth ? clear_flags & 1u : clear_flags & 0x30u;
      if (banjo::renut_gpu::ResolveClearsBothOn() && other_flags) {
@@ -1863,7 +2249,7 @@ index a430cf0e..99d9c940 100644
        if (other && other != surface) {
          Targets o;
          if (other->depth)
-@@ -16048,6 +16582,148 @@ PresentImage FrontBufferImageLocked(u32 texture_va) {
+@@ -16048,6 +16609,148 @@ PresentImage FrontBufferImageLocked(u32 texture_va) {
    return image;
  }
  
@@ -2129,6 +2515,138 @@ index e73b2613..cc5121b6 100644
    }
    // Records of shaders this build lacks stay out of 'listed': a later build
    // that has them lists the pipelines again.
+diff --git a/app/src/renut_engine/gpu/render/shader_library.cpp b/app/src/renut_engine/gpu/render/shader_library.cpp
+index caf24cc1..a414af87 100644
+--- a/app/src/renut_engine/gpu/render/shader_library.cpp
++++ b/app/src/renut_engine/gpu/render/shader_library.cpp
+@@ -28,6 +28,10 @@
+ REXCVAR_DEFINE_STRING(renut_shader_capture_dir, "shader_capture", "Nuts&Bolts/Graphics",
+                       "Where shaders missing from the shader cache are written; the next build "
+                       "recompiles them into the cache");
++// Credit: VibePorter/Blume (Watch Dogs DoF CoC epsilon fix).
++REXCVAR_DEFINE_BOOL(renut_wd_dof_coc_epsilon, true, "Nuts&Bolts/Graphics",
++                    "Watch Dogs (VibePorter/Blume): raise the depth-of-field CoC shaders' floor literal "
++                    "0.001 -> 0.03 so in-focus world pixels encode alpha 128 instead of 127 (removes scene-wide blur)");
+ 
+ namespace renut::gpu {
+ 
+@@ -74,6 +78,52 @@ struct ShaderTable {
+ };
+ ShaderTable g_table;
+ 
++// Credit: VibePorter/Blume (renut_wd_dof_coc_epsilon).
++// Watch Dogs packs CoC into 8-bit alpha as (6 * not_player + min(max(|coc|, eps), 3)) / 12 with eps = 0.001f.
++// On Tegra/NVIDIA RGBA8 export, 6.001 / 12 = 127.52/255 rounds to 127 instead of 128, making the blur pass treat
++// the entire in-focus world as blurred. Raising eps to 0.03f produces 128.14/255 under any rounding.
++void PatchWdDofCocEpsilon(ShaderTable &t) {
++  if (!REXCVAR_GET(renut_wd_dof_coc_epsilon))
++    return;
++  static constexpr uint64_t kCocShaders[] = {0x41BF6346E7D842DEull, 0xC30900E18CD1BD8Full, 0xE87341C75FF7ACFBull,
++                                             0x3B7D19F7C00F20F8ull, 0x92524352E515A998ull, 0x0FE8D864A8C59C6Full};
++  constexpr uint32_t kEpsilon = 0x3A83126Fu;  // 0.001f
++  constexpr uint32_t kPatched = 0x3CF5C28Fu;  // 0.03f
++  const ShaderCacheEntry *begin = t.entries;
++  const ShaderCacheEntry *end = begin + t.count;
++  // Find max literal index so we can safely copy g_shaderLiterals into writable t.merged_literals if needed.
++  if (t.merged_literals.empty()) {
++    uint32_t max_lit = 0;
++    for (size_t i = 0; i < t.count; ++i)
++      max_lit = std::max(max_lit, t.entries[i].literalOffset + t.entries[i].literalCount);
++    if (!max_lit)
++      return;
++    t.merged_literals.assign(g_shaderLiterals, g_shaderLiterals + max_lit);
++    g_activeShaderLiterals = t.merged_literals.data();
++  }
++  int lanes = 0, shaders = 0;
++  for (uint64_t hash : kCocShaders) {
++    const ShaderCacheEntry *it = std::lower_bound(
++        begin, end, hash, [](const ShaderCacheEntry &e, uint64_t h) { return e.hash < h; });
++    if (it == end || it->hash != hash)
++      continue;
++    ++shaders;
++    for (uint32_t i = 0; i < it->literalCount; ++i) {
++      const uint32_t idx = it->literalOffset + i;
++      if (idx >= t.merged_literals.size())
++        continue;
++      for (uint32_t &word : t.merged_literals[idx].value) {
++        if (word == kEpsilon) {
++          word = kPatched;
++          ++lanes;
++        }
++      }
++    }
++  }
++  RGPU_INFO("[wd-dof] CoC epsilon 0.001 -> 0.03 (VibePorter/Blume): {} lanes in {} of {} shaders", lanes, shaders,
++            std::size(kCocShaders));
++}
++
+ ShaderTable &Table() {
+   std::call_once(g_table.once, [] {
+     ShaderTable &t = g_table;
+@@ -82,36 +132,35 @@ ShaderTable &Table() {
+ #if defined(PLUME_DEKO3D)
+     // Not IsDeko3D(): the pipeline list can look shaders up before the device is made (and the Switch build has only
+     // the deko3d back end).
+-    if (!banjo::renut_gpu::deko3d::InstalledShaderTable(t.merged_entries, t.merged_inputs, t.merged_literals))
+-      return;
+-    // The installer's shaders, then the build's own for those its package lacks (the ones the game makes at runtime,
+-    // which no installer finds in the game's files), their inputs and literals after the package's.
+-    const size_t installed = t.merged_entries.size();
+-    for (size_t i = 0; i < g_shaderCacheEntryCount; ++i) {
+-      ShaderCacheEntry e = g_shaderCacheEntries[i];
+-      const auto begin = t.merged_entries.begin(), end = begin + installed;
+-      const auto it = std::lower_bound(begin, end, e.hash,
+-                                       [](const ShaderCacheEntry &a, uint64_t h) { return a.hash < h; });
+-      if (it != end && it->hash == e.hash)
+-        continue;
+-      const uint32_t inputs = uint32_t(t.merged_inputs.size()), literals = uint32_t(t.merged_literals.size());
+-      t.merged_inputs.insert(t.merged_inputs.end(), g_shaderVertexInputs + e.vertexInputOffset,
+-                             g_shaderVertexInputs + e.vertexInputOffset + e.vertexInputCount);
+-      t.merged_literals.insert(t.merged_literals.end(), g_shaderLiterals + e.literalOffset,
+-                               g_shaderLiterals + e.literalOffset + e.literalCount);
+-      e.vertexInputOffset = inputs;
+-      e.literalOffset = literals;
+-      t.merged_entries.push_back(e);
++    if (banjo::renut_gpu::deko3d::InstalledShaderTable(t.merged_entries, t.merged_inputs, t.merged_literals)) {
++      const size_t installed = t.merged_entries.size();
++      for (size_t i = 0; i < g_shaderCacheEntryCount; ++i) {
++        ShaderCacheEntry e = g_shaderCacheEntries[i];
++        const auto begin = t.merged_entries.begin(), end = begin + installed;
++        const auto it = std::lower_bound(begin, end, e.hash,
++                                         [](const ShaderCacheEntry &a, uint64_t h) { return a.hash < h; });
++        if (it != end && it->hash == e.hash)
++          continue;
++        const uint32_t inputs = uint32_t(t.merged_inputs.size()), literals = uint32_t(t.merged_literals.size());
++        t.merged_inputs.insert(t.merged_inputs.end(), g_shaderVertexInputs + e.vertexInputOffset,
++                               g_shaderVertexInputs + e.vertexInputOffset + e.vertexInputCount);
++        t.merged_literals.insert(t.merged_literals.end(), g_shaderLiterals + e.literalOffset,
++                                 g_shaderLiterals + e.literalOffset + e.literalCount);
++        e.vertexInputOffset = inputs;
++        e.literalOffset = literals;
++        t.merged_entries.push_back(e);
++      }
++      const size_t own = t.merged_entries.size() - installed;
++      std::sort(t.merged_entries.begin(), t.merged_entries.end(),
++                [](const ShaderCacheEntry &a, const ShaderCacheEntry &b) { return a.hash < b.hash; });
++      t.entries = t.merged_entries.data();
++      t.count = t.merged_entries.size();
++      g_activeShaderVertexInputs = t.merged_inputs.data();
++      g_activeShaderLiterals = t.merged_literals.data();
++      RGPU_INFO("Shader table: {} shaders from the installed package, {} of this build's own", installed, own);
+     }
+-    const size_t own = t.merged_entries.size() - installed;
+-    std::sort(t.merged_entries.begin(), t.merged_entries.end(),
+-              [](const ShaderCacheEntry &a, const ShaderCacheEntry &b) { return a.hash < b.hash; });
+-    t.entries = t.merged_entries.data();
+-    t.count = t.merged_entries.size();
+-    g_activeShaderVertexInputs = t.merged_inputs.data();
+-    g_activeShaderLiterals = t.merged_literals.data();
+-    RGPU_INFO("Shader table: {} shaders from the installed package, {} of this build's own", installed, own);
+ #endif
++    PatchWdDofCocEpsilon(t);
+   });
+   return g_table;
+ }
 diff --git a/app/src/renut_engine/gpu/render/surfaces.cpp b/app/src/renut_engine/gpu/render/surfaces.cpp
 index da6567d8..21322bd2 100644
 --- a/app/src/renut_engine/gpu/render/surfaces.cpp
@@ -2442,7 +2960,7 @@ index 675607ee..dc1c615f 100644
  // vivapinata-nx (2026-11-04, the white fog at the cuts): the other color targets at the same EDRAM base in another layout (samples,
  // pitch) whose every tile a clear of 'rect' (guest pixels) of 'surface' covers. On the console that memory then holds the clear.
 diff --git a/app/src/renut_engine/gpu/render/textures.cpp b/app/src/renut_engine/gpu/render/textures.cpp
-index 45c5ac0a..cb82bc94 100644
+index 45c5ac0a..e82fa66d 100644
 --- a/app/src/renut_engine/gpu/render/textures.cpp
 +++ b/app/src/renut_engine/gpu/render/textures.cpp
 @@ -24,10 +24,22 @@
@@ -2550,7 +3068,38 @@ index 45c5ac0a..cb82bc94 100644
    HostTexture::SwizzleView v;
    v.swizzle = swizzle;
    v.view = t.texture->createTextureView(desc);
-@@ -585,7 +640,7 @@ uint32_t ExtraLevels(RenderScale scale) {
+@@ -460,11 +515,25 @@ bool Upload(HostTexture &t, const TextureFetch &fetch, bool defer_read) {
+ 
+   auto &s = State();
+   plume::RenderCommandList *cmd = s.command_list;
+-  static const uint32_t kProfileLabel = gpu_profile::Label("texture uploads");
+-  gpu_profile::Mark(s, kProfileLabel);
+-  cmd->barriers(plume::RenderBarrierStage::COPY,
+-                plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_DEST));
+-  t.layout = plume::RenderTextureLayout::COPY_DEST;
++  // Credit: VibePorter/Blume (renut_batched_uploads): record non-RT texture uploads that haven't been sampled
++  // in the open command list yet into the upload companion list (submitted before this list behind one barrier).
++  const bool layout_read_or_new = t.layout == plume::RenderTextureLayout::UNKNOWN ||
++                                  t.layout == plume::RenderTextureLayout::SHADER_READ ||
++                                  t.layout == plume::RenderTextureLayout::DEPTH_READ;
++  const bool batchable = !t.render_target && layout_read_or_new && t.sampled_list != s.list_generation;
++  plume::RenderCommandList *batch =
++      batchable ? Video::UploadListLocked(t.layout != plume::RenderTextureLayout::UNKNOWN, t.texture.get()) : nullptr;
++  if (batch) {
++    cmd = batch;
++    t.layout = plume::RenderTextureLayout::SHADER_READ;
++  } else {
++    Video::NoteInPlaceUploadLocked();
++    static const uint32_t kProfileLabel = gpu_profile::Label("texture uploads");
++    gpu_profile::Mark(s, kProfileLabel);
++    cmd->barriers(plume::RenderBarrierStage::COPY,
++                  plume::RenderTextureBarrier(t.texture.get(), plume::RenderTextureLayout::COPY_DEST));
++    t.layout = plume::RenderTextureLayout::COPY_DEST;
++  }
+ 
+   const bool is_3d_data = fetch.Dimension() == TextureDimension::Tex3D;
+   // dishonored-nx (2026-10-31; port 104): dishonored_renut_zero_level_recheck: a level all zero in guest memory
+@@ -585,7 +654,7 @@ uint32_t ExtraLevels(RenderScale scale) {
  // scaled 2D one.
  bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
              plume::RenderFormat rt_format, bool swap_red_blue = false, RenderScale scale = {},
@@ -2559,7 +3108,7 @@ index 45c5ac0a..cb82bc94 100644
    ++g_texture_epoch;  // banjo-nx (CPU proposal 2)
    t.base_page = fetch.BasePage();  // banjo-nx (2026-10-27)
    BumpTextureBindings(t);
-@@ -614,7 +669,8 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
+@@ -614,7 +683,8 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
    // No more levels than the size has (GetMaxMipLevels, 0x8263DC20).
    const u32 largest = std::max({width, height, fetch.Dimension() == TextureDimension::Tex3D ? depth : 1u});
    const u32 size_levels = 32 - u32(std::countl_zero(largest));
@@ -2569,7 +3118,7 @@ index 45c5ac0a..cb82bc94 100644
    t.render_target = render_target;
    plume::RenderFormat format = render_target ? rt_format : t.info.host;
    if (format == plume::RenderFormat::UNKNOWN)
-@@ -623,12 +679,14 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
+@@ -623,12 +693,14 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
    plume::RenderDevice *device = Video::Device();
    plume::RenderTextureDesc desc;
    plume::RenderTextureViewDesc view_desc;
@@ -2586,7 +3135,7 @@ index 45c5ac0a..cb82bc94 100644
        State().texture_mip_ps && banjo::renut_gpu::HostMipsOn()) {
      // No more than the host size has.
      const uint32_t host_levels_max = 32 - uint32_t(std::countl_zero(std::max(w, h)));
-@@ -695,7 +753,8 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
+@@ -695,7 +767,8 @@ bool Create(HostTexture &t, const TextureFetch &fetch, bool render_target,
    t.texture->setName("renut texture");
  
    view_desc.mipLevels = t.mip_levels;
@@ -2596,7 +3145,7 @@ index 45c5ac0a..cb82bc94 100644
    t.view_desc = view_desc;
    t.view_swizzle = fetch.Swizzle();
    t.view_swap_red_blue = swap_red_blue;
-@@ -777,8 +836,39 @@ HostTexture *ResolvedAlias(u32 texture_va, const TextureFetch &fetch, const u32
+@@ -777,8 +850,39 @@ HostTexture *ResolvedAlias(u32 texture_va, const TextureFetch &fetch, const u32
    if (it == g_resolve_targets.end())
      return nullptr;
    HostTexture *resolved = it->second;
@@ -2637,7 +3186,7 @@ index 45c5ac0a..cb82bc94 100644
    if (SameData(resolved->desc, desc))
      return resolved;
    // blur-nx (2026-11-10, port 76; its key 211: blur_renut_expand_alias): an EXPAND resolve sampled as its FLOAT twin, or
-@@ -908,10 +998,113 @@ bool ConvertibleResolveFormat(plume::RenderFormat f) {
+@@ -908,10 +1012,113 @@ bool ConvertibleResolveFormat(plume::RenderFormat f) {
    }
  }
  
@@ -2752,7 +3301,7 @@ index 45c5ac0a..cb82bc94 100644
    // banjo-nx (2026-10-19, render-thread proposal 3): no unconditional g_texture_epoch bump: Create and Retire bump it,
    // and so does a resolve target entry that changes (below).
    if (!texture_va)
-@@ -928,14 +1121,17 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
+@@ -928,14 +1135,17 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
    u32 desc[6];
    MaskedDesc(fetch, desc);
  
@@ -2772,7 +3321,7 @@ index 45c5ac0a..cb82bc94 100644
        std::memcmp(slot->desc, desc, sizeof(desc)) == 0 && slot->scale == scale &&
        slot->alloc_width == scale.Size(slot->width) && slot->alloc_height == scale.Size(slot->height) &&
        cover_pixels < slot->width * slot->height && slot->dimension == TextureDimension::Tex2D && !slot->stacked &&
-@@ -965,26 +1161,39 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
+@@ -965,26 +1175,39 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
    static const bool probe_kept = REXCVAR_GET(sasrt_gpu_words_probe_kept);
    bool carry_words = false, carried_wanted = false;
    uint32_t carried_probe = 0;
@@ -2816,7 +3365,7 @@ index 45c5ac0a..cb82bc94 100644
        return nullptr;
      }
      if (carry_words) {  // renut-ultimate (2026-11-13, sasrt-nx's R2)
-@@ -1000,17 +1209,50 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
+@@ -1000,17 +1223,50 @@ HostTexture *ResolveTarget(u32 texture_va, plume::RenderFormat format, RenderSca
      if (plume::RenderCommandList *cmd = Video::CommandListLocked()) {
        TransitionTextureLocked(slot.get(), plume::RenderTextureLayout::COLOR_WRITE);
        cmd->discardTexture(slot->texture.get());
@@ -2867,7 +3416,7 @@ index 45c5ac0a..cb82bc94 100644
    return slot.get();
  }
  
-@@ -1234,10 +1476,30 @@ uint64_t g_texture_epoch = 1;  // banjo-nx (2026-10-19, CPU proposal 2)
+@@ -1234,10 +1490,30 @@ uint64_t g_texture_epoch = 1;  // banjo-nx (2026-10-19, CPU proposal 2)
  uint64_t g_layout_epoch = 1;   // banjo-nx (2026-10-26): see textures.h
  uint64_t g_depth_epoch = 1;    // banjo-nx (2026-10-19, render-thread proposal 3)
  
@@ -2898,7 +3447,7 @@ index 45c5ac0a..cb82bc94 100644
    if (g_frame % kEvictCheckFrames == 0)
      EvictIdleTexturesLocked();
    // banjo-nx: banjo_renut_memory_policy. Every kColdCheckFrames frames, and under pressure every second.
-@@ -1288,6 +1550,11 @@ void FlushTextureFillsLocked() {
+@@ -1288,6 +1564,11 @@ void FlushTextureFillsLocked() {
  }
  
  HostTexture *FindHostTextureLocked(u32 texture_va) {
@@ -2910,7 +3459,7 @@ index 45c5ac0a..cb82bc94 100644
    auto it = g_textures.find(texture_va);
    return it != g_textures.end() ? it->second.get() : nullptr;
  }
-@@ -1324,6 +1591,14 @@ uint32_t RawViewSlotLocked(HostTexture &t) {
+@@ -1324,6 +1605,14 @@ uint32_t RawViewSlotLocked(HostTexture &t) {
  }
  
  void ReleaseHostTextureLocked(u32 texture_va) {
@@ -2925,7 +3474,7 @@ index 45c5ac0a..cb82bc94 100644
    auto it = g_textures.find(texture_va);
    if (it == g_textures.end())
      return;
-@@ -1340,10 +1615,40 @@ bool ReadOnlyLayout(plume::RenderTextureLayout layout) {
+@@ -1340,10 +1629,40 @@ bool ReadOnlyLayout(plume::RenderTextureLayout layout) {
           layout == plume::RenderTextureLayout::COPY_SOURCE || layout == plume::RenderTextureLayout::RESOLVE_SOURCE;
  }
  
@@ -2966,7 +3515,7 @@ index 45c5ac0a..cb82bc94 100644
    if (IsDeko3D() && banjo::renut_gpu::Deko3DBarrierLeanOn() && ReadOnlyLayout(texture->layout) &&
        ReadOnlyLayout(layout)) {
      texture->layout = layout;
-@@ -1507,13 +1812,22 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
+@@ -1507,13 +1826,22 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
    // What a depth resolve wrote to the memory (only the GPU has it), which is
    // at the resolve's scale; guest data is at the guest size.
    HostTexture *depth_source = !(slot && slot->gpu_written) ? DepthWordsSource(fetch) : nullptr;
@@ -2992,7 +3541,7 @@ index 45c5ac0a..cb82bc94 100644
      Retire(*slot);
      slot.reset();
    }
-@@ -1538,7 +1852,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
+@@ -1538,7 +1866,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
      // banjo-nx (2026-10-18, the colour flashes): memory a resolve wrote, sampled as other data than the resolve's
      // (ResolvedAlias said no) and not as its depth words: this texture is made from guest memory, which only has what
      // the CPU wrote there.
@@ -3001,7 +3550,7 @@ index 45c5ac0a..cb82bc94 100644
        auto it = g_resolve_targets.find(fetch.BasePage());
        if (it != g_resolve_targets.end() && it->second && it->second->texture) {
          static uint32_t logged = 0;
-@@ -1553,7 +1867,14 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
+@@ -1553,7 +1881,14 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
      slot = std::make_unique<HostTexture>();
      slot->guest_va = texture_va;
      std::memcpy(slot->desc, desc, sizeof(desc));
@@ -3017,7 +3566,7 @@ index 45c5ac0a..cb82bc94 100644
        static uint32_t logged = 0;
        if (logged++ < 16) {
          RGPU_WARN("Texture {:08X}: format {} {}x{}x{} not supported", texture_va,
-@@ -1587,8 +1908,8 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
+@@ -1587,8 +1922,8 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
        }
        if (banjo::renut_gpu::ResolveTraceOn() && t.trace_frame != g_frame) {
          t.trace_frame = g_frame;  // banjo-nx (2026-10-19): which resolves' words are read, by the view
@@ -3028,7 +3577,7 @@ index 45c5ac0a..cb82bc94 100644
        }
        binding.dimension = t.dimension;
        binding.slot = words_slot;
-@@ -1604,6 +1925,26 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
+@@ -1604,6 +1939,26 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
                  depth_source->guest_va);
      }
      CopyDepthWords(t, *depth_source);
@@ -3055,7 +3604,15 @@ index 45c5ac0a..cb82bc94 100644
    } else if (!t.gpu_written && t.checked_frame != g_frame) {
      t.checked_frame = g_frame;
      if (!fetch.Tiled()) {
-@@ -1781,9 +2122,10 @@ void TextureGuestExtent(const TextureFetch &fetch, uint32_t pages[2], uint32_t s
+@@ -1673,6 +2028,7 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
+   binding.stacked = t.stacked;
+   binding.scale = t.scale;
+   binding.lod_scale = t.extra_levels ? t.scale : RenderScale{};
++  t.sampled_list = State().list_generation;  // Credit: VibePorter/Blume (renut_batched_uploads)
+   return binding;
+ }
+ 
+@@ -1781,9 +2137,10 @@ void TextureGuestExtent(const TextureFetch &fetch, uint32_t pages[2], uint32_t s
  }
  
  HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format, RenderScale scale,
@@ -3068,7 +3625,7 @@ index 45c5ac0a..cb82bc94 100644
  }
  
  HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
-@@ -1883,6 +2225,7 @@ ScratchTarget *GetScratchTarget(plume::RenderFormat format, uint32_t width, uint
+@@ -1883,6 +2240,7 @@ ScratchTarget *GetScratchTarget(plume::RenderFormat format, uint32_t width, uint
    }
    t.texture->setName("renut scratch target");
    t.host_format = format;
@@ -3077,10 +3634,19 @@ index 45c5ac0a..cb82bc94 100644
    t.height = t.alloc_height = height;
    const plume::RenderTexture *targets[] = {t.texture.get()};
 diff --git a/app/src/renut_engine/gpu/render/textures.h b/app/src/renut_engine/gpu/render/textures.h
-index dbf55397..5bc112a9 100644
+index dbf55397..875144d5 100644
 --- a/app/src/renut_engine/gpu/render/textures.h
 +++ b/app/src/renut_engine/gpu/render/textures.h
-@@ -296,7 +296,7 @@ void PrefetchTextureGuestExtent(const TextureFetch &fetch);
+@@ -71,6 +71,8 @@ struct HostTexture {
+   plume::RenderTextureLayout layout = plume::RenderTextureLayout::UNKNOWN;
+   uint32_t slot = UINT32_MAX;  // bindless texture slot
+   bool render_target = false;  // created as a color target (resolve destination)
++  // Credit: VibePorter/Blume (renut_batched_uploads): list_generation when a draw last sampled this texture.
++  uint64_t sampled_list = 0;
+   // What 'view' was made with: the view and the fetch constant swizzle it
+   // applies (X and Z exchanged for content stored so). Another fetch constant
+   // over the same data may swizzle it otherwise (a depth resolve sampled for
+@@ -296,7 +298,7 @@ void PrefetchTextureGuestExtent(const TextureFetch &fetch);
  // (the caller then writes its part with a converting draw: dest->host_format != format).
  HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format, RenderScale scale,
                                       const d3d::TextureFetchConstant *header_format = nullptr,
@@ -3089,7 +3655,7 @@ index dbf55397..5bc112a9 100644
  
  // The same for a depth resolve: a kDepthResolveFormat target plus the guest
  // words (kDepthResolveWordsFormat), which a texture of a 32-bit 8_8_8_8
-@@ -323,6 +323,11 @@ void ReleaseHostTexturesInMemoryLocked(u32 physical, u32 size);
+@@ -323,6 +325,11 @@ void ReleaseHostTexturesInMemoryLocked(u32 physical, u32 size);
  void TransitionTextureLocked(HostTexture *texture, plume::RenderTextureLayout layout);
  // banjo-nx (2026-10-19): a layout a texture is only read in (banjo_deko3d_barrier_lean).
  bool ReadOnlyLayout(plume::RenderTextureLayout layout);

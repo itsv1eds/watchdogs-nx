@@ -100,6 +100,6 @@ Verified screenshots, performance measurements and installation instructions wil
 
 ## Credits
 
-This project builds on ReXGlue/Xenia, reNut, plume, deko3d, uam, devkitPro and libnx, and the work behind rehatched-nx, renut-nx, sa2-nx, FC4-NX, jc2nx and related Switch recompilation ports. See [Third-party notices](THIRD_PARTY.md) for attribution and license boundaries.
+This project builds on ReXGlue/Xenia, reNut, plume, deko3d, uam, devkitPro and libnx, and the work behind [Blume](https://github.com/VibePorter/Blume) (by VibePorter), rehatched-nx, renut-nx, F3NX, ssasr-nx, sa2-nx, FC4-NX, jc2nx, sleeping-dogs-nx and related Switch recompilation ports. See [Third-party notices](THIRD_PARTY.md) for attribution and license boundaries.
 
 Port glue and tools are GPL-3.0. The SDK patch follows the SDK's BSD-3-Clause license; the shader translator patch follows XenosRecomp's MIT license. Watch Dogs is a Ubisoft trademark. This is an independent project, unaffiliated with Ubisoft, Microsoft or Nintendo.

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — 2026-12-13 (Run 039)
+
+Watch Dogs Disrupt renderer optimizations and DoF sharpness fix ported from [VibePorter/Blume](https://github.com/VibePorter/Blume):
+
+- **Suffix-reusing vertex fetch cache (`draw.cpp`, credit `VibePorter/Blume`):**
+  - Re-keyed `FetchPoolEntry` / `FetchPoolCopy` from `(src, size)` to `(end = src + size, phase = start % 16)` with 8,192 direct-mapped entries (`kFetchPoolBits = 13`). Watch Dogs binds the same guest buffer across dozens of fetch constants 16 bytes apart ending at the same address; suffix hits now reuse the cached copy at `(src - e.start)` with zero extra copies instead of thrashing (`572 MB/s` in Run 037).
+- **Batched texture uploads (`video.{h,cpp}`, `textures.{h,cpp}`, `app/watchdogs.toml`, credit `VibePorter/Blume`):**
+  - Added `renut_batched_uploads = true`: records non-render-target texture uploads into a companion command list submitted immediately before the main list behind a single barrier, eliminating dozens of mid-list full GPU barriers per frame.
+- **Depth-of-Field CoC sharpness fix (`shader_library.cpp`, `app/watchdogs.toml`, credit `VibePorter/Blume`):**
+  - Added `renut_wd_dof_coc_epsilon = true`: patches the `0.001f → 0.03f` CoC floor literal in Watch Dogs' 6 depth-of-field shaders at shader-table load time (in writable RAM) so in-focus world pixels encode alpha `128` instead of `127`, removing scene-wide DoF blur without rebuilding the DKSH cache.
+
 ## Unreleased — 2026-12-09 (Run 038)
 
 ZSTD v2 dictionary-compressed DKSH shader cache & Switch spinlock starvation hardening (following Run 037 hardware verification):
