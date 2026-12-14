@@ -71,6 +71,12 @@ class WatchdogsApp : public rex::ReXApp {
       if (std::filesystem::is_directory(game, error))
         paths.game_data_root = game;
     }
+    if (paths.update_data_root.empty()) {
+      std::error_code error;
+      const auto update = folder / "update";
+      if (std::filesystem::is_directory(update, error))
+        paths.update_data_root = update;
+    }
   }
 
   // Override virtual hooks for customization:

@@ -8,4 +8,4 @@ game_root = "assets"
 [entrypoint]
 file_path = "assets/game.xex"
 out_directory_path = "generated/game"
-includes = ["watchdogs_functions.toml", "watchdogs_crt.toml"]
+includes = ["watchdogs_functions.toml", "watchdogs_crt.toml", "watchdogs_codegen_flavor.toml"]

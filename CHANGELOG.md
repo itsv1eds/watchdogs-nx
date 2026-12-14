@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — 2026-12-14 (Run 040)
+
+Migration to **Title Update 4 (`game.xex 0.0.4.2`, Media ID `714CDC0C`)** & `wd-s3` codegen (credit [VibePorter/Blume](https://github.com/VibePorter/Blume)):
+
+- **TU4 (`0.0.4.2`) remapping & Bad Blood support:** Remapped all 289 D3D hooks, GPU layout globals (`kRenderStateTable`, `kSamplerStateTable`, `kGlobalQwordVa`, `kHiZOwnerVa`, `kGameNoLargePagesVa`), command buffers (`0x82422D68` / `0x8242C430` / `0x824F45B8`), `D3DDevice_Swap` (`0x82432F90`), `setjmp`/`longjmp` (`0x83959930` / `0x83959C00`), and the 60 FPS unlock hook (`sub_824219F8`). Added automatic `update/` directory mounting in `watchdogs_app.h` for TU4 `patch.dat`/`patch.fat`, unlocking **DLC Bad Blood**.
+- **`wd-s3` codegen + `store_cards`:** Enabled `VibePorter/Blume`'s audited `wd-s3` codegen profile (`app/watchdogs_codegen_flavor.toml`) and TU4 function/thunk overrides (`app/watchdogs_functions.toml`) with `store_cards` instrumentation.
+- **Documentation cleanup:** Condensed `README.md` and `docs/status.md` into concise, up-to-date summaries.
+
 ## Unreleased — 2026-12-13 (Run 039)
 
 Watch Dogs Disrupt renderer optimizations and DoF sharpness fix ported from [VibePorter/Blume](https://github.com/VibePorter/Blume):

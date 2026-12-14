@@ -1,30 +1,30 @@
 {
   "device_allocation_size": 24704,
   "globals": {
-    "kGlobalQwordVa": "0x83FE0848",
+    "kGlobalQwordVa": "0x84082700",
     "kVdGlobalDeviceImportSlot": "0x82000A68",
-    "kDeviceCapsVa": "0x820116B0",
-    "kFullViewport": "0x82000CA4",
-    "kFormatTable": "0x8200C7E0",
-    "kHiZOwnerVa": "0x8405C0DC",
-    "kGameNoLargePagesVa": "0x8405C0C4",
-    "kRenderStateTable": "0x83FE0850",
-    "kSamplerStateTable": "0x83FE0D10"
+    "kDeviceCapsVa": "0x82011650",
+    "kFullViewport": "0x82000C84",
+    "kFormatTable": "0x8200C7D0",
+    "kHiZOwnerVa": "0x840FF3DC",
+    "kGameNoLargePagesVa": "0x840FF3C4",
+    "kRenderStateTable": "0x84082708",
+    "kSamplerStateTable": "0x84082BC8"
   },
   "pixel_shader_register": {
-    "address": "0x824C7280",
+    "address": "0x824E6EB0",
     "code_size": 56,
     "code_sha256": "712a52f481eccacaf42323d1958fe943d84f9ec5a70f312ca55b03f37a52d35b"
   },
   "imports": {
     "821C4F68": {
-      "address": "0x82404E60",
+      "address": "0x82424EA0",
       "code_size": 84,
-      "code_sha256": "1cbf798300b0ff7ed1784e3b3123a05c8a81c8cc89fa4e0482af34b5e23d9392",
+      "code_sha256": "927493fb85a7c99c7e78dcf365ed9932c5542bfd1a8c1bd1b6144cd533dc3657",
       "name": "GameXMemFree"
     },
     "8267B468": {
-      "address": "0x82402180",
+      "address": "0x82422188",
       "code_size": 12,
       "code_sha256": "e2d7bd866ed7f3e307cff714b83a60dec9cf2cff62512469e5bc2db0305ddea9",
       "name": "GuestGetCurrentThreadId"
@@ -36,38 +36,38 @@
   },
   "command_buffers": {
     "begin": {
-      "address": "0x82402D50",
+      "address": "0x82422D68",
       "code_size": 256,
-      "code_sha256": "f67714050b1f0ac3770a1b2309947c20ac64aab7aa8c9500f4384f7cfbbea297"
+      "code_sha256": "ff6c1609b2cf416ca8913fde78bf668d9e7f1c841bf721da8487f4756f097e99"
     },
     "end": {
-      "address": "0x8240C510",
+      "address": "0x8242C430",
       "code_size": 128,
-      "code_sha256": "cb58da7164bd7ebe01b003d8979df2ef0289ded1c0fc783aa69dcb4a9a9ec371"
+      "code_sha256": "219fa3904d66493597e2e6aa4a96b97e1fa1b4ee2e6e59cf51da4754bd6977a1"
     },
     "run": {
-      "address": "0x824D4988",
+      "address": "0x824F45B8",
       "code_size": 128,
-      "code_sha256": "8f55b72fc6eb126b30c793f569055e7f58157e7897f1e809f4483490d751eebb"
+      "code_sha256": "b9732edf6cb094bd4f82cf6f02aa4f6fb8898394f4ed90f6fae469eed1c0bed5"
     },
     "inline_allocator": {
-      "address": "0x8240B8A0",
+      "address": "0x8242B888",
       "code_size": 128,
-      "code_sha256": "fbc23c02f970957c6015e0e6264ede84b13f3335766b34721643a5ffa5f9c735"
+      "code_sha256": "f553600508a4b69672a92567c858821ca8f8faae5418f2c688c4845fb73a78ba"
     }
   },
   "presentation": {
     "cached_header_offset": 15248,
     "disabled_hook": {
       "handler": "D3DDevice_Present_hook",
-      "address": "0x824D66C8",
+      "address": "0x824F62F8",
       "code_size": 256,
-      "code_sha256": "6c265511b2956ba3a45107555a76c76a3ca24dbbb234902db1961bba6ee23781"
+      "code_sha256": "5eccd6c2b22024eb789f9525a4263ebc3c90d0daeb3ec8df46b3b1ba29d5594d"
     },
     "swap": {
-      "address": "0x824130F8",
+      "address": "0x82432F90",
       "code_size": 384,
-      "code_sha256": "5ed440820b9c82b6ffaa700f0fb227c3b64522a48ad148dd511fa3e22f93de7e"
+      "code_sha256": "df2498351e2ad36bde096ad61836d41e33406b2c997b02421c18d436c4129606"
     }
   }
 }
