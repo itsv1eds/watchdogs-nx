@@ -102,10 +102,12 @@ def main():
             # The inherited menu detector names N&B's final-composite shader.
             # Watch Dogs never hits it, so it otherwise ignores the configured
             # render height and silently renders every frame at display size.
+            # Newer renut_engine handles this natively via asura_renut_scale_without_composite_list.
             old = '    scale = g_frames_without_composite < kMenuFrames ? render_scale : display_scale;'
-            if text.count(old) != 1:
+            if old in text:
+                text = text.replace(old, '    scale = render_scale;  // Watch Dogs: honour the configured height in every scene')
+            elif 'asura_renut_scale_without_composite_list' not in text:
                 raise ValueError('Expected deko3d render-scale selection not found')
-            text = text.replace(old, '    scale = render_scale;  // Watch Dogs: honour the configured height in every scene')
         if relative.parts[0] == 'd3d':
             for name, address in layout['globals'].items():
                 pattern = r'(constexpr u32 ' + re.escape(name) + r'\s*=\s*)0x[0-9A-Fa-f]+'
@@ -250,7 +252,7 @@ def main():
             enabled.extend(['WatchDogs_BeginCommandBuffer_observer',
                             'WatchDogs_EndCommandBuffer_observer',
                             'WatchDogs_RunCommandBuffer_replay'])
-        if relative == Path('render/textures.cpp'):
+        if relative == Path('render/textures.cpp') and 'SameDataOrTwin' not in text:
             same_data_old = ('bool SameData(const u32 a[6], const u32 b[6]) {\n'
                              '  constexpr u32 kDimensionMask = 0x600u;  // fetch dword 5 bits 9-10\n'
                              '  return a[1] == b[1] && a[2] == b[2] && (a[5] & kDimensionMask) == (b[5] & kDimensionMask);\n'

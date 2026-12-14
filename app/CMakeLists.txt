@@ -9,12 +9,23 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if(REXGLUE_PLATFORM_SWITCH)
-    # Match the proven devkitA64 settings of the base runtime.
-    add_compile_options(-mearly-ra=none -mno-outline-atomics)
-    # Keep AArch64 FPCR flush mode on across all guest code (CG-13 / jc2nx no-fpcr):
-    # eliminates pipeline-serializing `msr fpcr` transitions (~41 cycles each on Cortex-A57).
-    # REX_CARD_VIEWS_ONLY keeps store-card marks scoped to GPU physical views (0xA0000000+ / 0x7F000000+).
-    add_compile_definitions(REX_FPCR_ONE_MODE REX_CARD_VIEWS_ONLY)
+    option(WATCHDOGS_SWITCH_LTO "Enable whole-program LTO on Switch" ON)
+    set(WATCHDOGS_SWITCH_LTO_JOBS 8 CACHE STRING "Parallel LTO link jobs")
+    # Match the proven devkitA64 settings + BanhMi93P Waves 37-44 CPU optimizations.
+    add_compile_options(-mearly-ra=none -mno-outline-atomics -fno-math-errno -fomit-frame-pointer)
+    # Keep AArch64 FPCR flush mode on across all guest code (set once at thread start),
+    # enable fast VMX estimates/FMA, inline cntpct_el0 clock, and compile out renderer A/B branches.
+    add_compile_definitions(
+        REX_FPCR_ONE_MODE
+        REX_FPCR_SET_AT_START
+        REX_CARD_VIEWS_ONLY
+        REX_VMX_FAST_ESTIMATES
+        REX_VMX_FUSED_MADD
+        BLUR_FMADDS_SINGLE
+        RENUT_CLOCK_INLINE
+        SSASR_NO_AB
+        XXH_FORCE_MEMORY_ACCESS=0
+    )
     set(REXGLUE_OUTPUT_IN_BUILD ON CACHE BOOL "Keep SDK outputs in the build directory")
     set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
     set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -31,6 +42,7 @@ include(generated/rexglue.cmake)
 set(WATCHDOGS_SOURCES
     src/main.cpp
     src/cpu_status.cpp
+    src/watchdogs_perf_preset.cpp
 )
 if(REXGLUE_PLATFORM_SWITCH)
     list(APPEND WATCHDOGS_SOURCES src/fast_sync_switch.cpp)
@@ -57,7 +69,37 @@ if(REXGLUE_PLATFORM_SWITCH)
 endif()
 
 if(REXGLUE_PLATFORM_SWITCH)
+    target_include_directories(watchdogs PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_precompile_headers(watchdogs_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include/watchdogs_recomp_overrides.h")
+    if(WATCHDOGS_SWITCH_LTO)
+        foreach(_lto_t watchdogs watchdogs_recomp watchdogs_gpu plume o1heap mspack renut_xxhash renut_zstd renut_smolv rexblockcodecs
+                       rexruntime libavcodec libavutil rexaudio rexcore rexfilesystem rexinput rexui)
+            if(TARGET ${_lto_t})
+                target_compile_options(${_lto_t} PRIVATE -flto -fno-fat-lto-objects)
+            endif()
+        endforeach()
+        # Files with --wrap symbols, inline asm, or exception-unwind frames must stay non-LTO with frame pointers.
+        foreach(_no_lto_src
+            "${REXSDK_DIR}/src/core/threading_switch.cpp"
+            "${REXSDK_DIR}/src/core/exception_handler_switch.cpp"
+            "${REXSDK_DIR}/src/core/fiber_switch.cpp"
+            "${REXSDK_DIR}/src/core/switch_perf.cpp")
+            if(EXISTS "${_no_lto_src}")
+                set_source_files_properties("${_no_lto_src}" DIRECTORY "${REXSDK_DIR}/src/core"
+                    PROPERTIES COMPILE_OPTIONS "-fno-lto;-fno-omit-frame-pointer")
+            endif()
+        endforeach()
+        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/fast_sync_switch.cpp")
+            set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/fast_sync_switch.cpp"
+                PROPERTIES COMPILE_OPTIONS "-fno-lto;-fno-omit-frame-pointer")
+        endif()
+        target_link_options(watchdogs PRIVATE
+            -flto=${WATCHDOGS_SWITCH_LTO_JOBS}
+            -flto-partition=balanced
+            -ffp-contract=off
+            -fno-strict-aliasing
+        )
+    endif()
     target_link_options(watchdogs PRIVATE
         -Wl,--wrap=__imp__NtCreateEvent
         -Wl,--wrap=__imp__NtCreateSemaphore
@@ -70,5 +112,5 @@ if(REXGLUE_PLATFORM_SWITCH)
     )
     target_compile_definitions(rexcore PRIVATE REX_SWITCH_FALLBACK_EXE="/switch/watchdogs-nx/watchdogs.nro")
     target_compile_definitions(rexglue_switch_startup PRIVATE REX_SWITCH_CONFIG_BASENAME="watchdogs.toml")
-    rexglue_switch_add_nro(watchdogs NAME "Watch Dogs" AUTHOR "itsv1eds" VERSION "0.0.1" ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
+    rexglue_switch_add_nro(watchdogs NAME "Watch Dogs" AUTHOR "itsv1eds" VERSION "0.0.2" ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
 endif()
