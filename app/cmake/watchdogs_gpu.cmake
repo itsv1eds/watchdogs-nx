@@ -64,7 +64,7 @@ function(watchdogs_setup_gpu)
         "${WATCHDOGS_RUNTIME}" "${WATCHDOGS_BASE}/app/src"
         "${REXSDK_DIR}/src/core" "${REXGLUE_ENTRYPOINT_INCLUDE_DIR}")
     target_compile_definitions(watchdogs_gpu PRIVATE BANJO_SWITCH_NO_VULKAN=1
-        KATAMARI_RENUT_HOOKS=1 REHATCHED_RENUT_HOOKS=1 KATAMARI_BANJO_ADDRESS_HOOKS=0 BANJO_RENUT_RENDERER=1)
+        WATCHDOGS_RENUT_HOOKS=1 KATAMARI_RENUT_HOOKS=0 REHATCHED_RENUT_HOOKS=0 KATAMARI_BANJO_ADDRESS_HOOKS=0 BANJO_RENUT_RENDERER=1)
     target_link_libraries(watchdogs PRIVATE watchdogs_gpu)
     target_sources(watchdogs PRIVATE "${WATCHDOGS_BASE}/app/src/native/nfsmw_nativo_captura.cpp")
     target_include_directories(watchdogs PRIVATE "${WATCHDOGS_RUNTIME}" "${WATCHDOGS_BASE}/app/src")

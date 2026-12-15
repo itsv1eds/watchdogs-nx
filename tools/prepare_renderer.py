@@ -98,6 +98,10 @@ def main():
                 shutil.copy2(source, path)
             continue
         text = source.read_text()
+        if 'WD_RENUT_HOOK' in (SOURCE / 'd3d/hooks/device.cpp').read_text():
+            if not path.exists() or path.read_text() != text:
+                path.write_text(text)
+            continue
         if str(relative) == 'render/surfaces.cpp':
             # The inherited menu detector names N&B's final-composite shader.
             # Watch Dogs never hits it, so it otherwise ignores the configured

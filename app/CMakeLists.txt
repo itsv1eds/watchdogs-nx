@@ -42,7 +42,6 @@ include(generated/rexglue.cmake)
 set(WATCHDOGS_SOURCES
     src/main.cpp
     src/cpu_status.cpp
-    src/watchdogs_perf_preset.cpp
 )
 
 if(WIN32)
