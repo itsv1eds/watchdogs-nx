@@ -72,6 +72,7 @@ banjo_code_blocks = false
 blur_small_alloc_mb = 32
 
 # deko3d Renderer, Visual Fixes & Memory Tuning
+banjo_renut_store_cards = false
 banjo_deko3d_uam_pressure = false
 dmc_deko3d_uam_shared_barrier = false
 dmc_deko3d_uam_uniform_phi = false
