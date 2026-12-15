@@ -44,9 +44,6 @@ set(WATCHDOGS_SOURCES
     src/cpu_status.cpp
     src/watchdogs_perf_preset.cpp
 )
-if(REXGLUE_PLATFORM_SWITCH)
-    list(APPEND WATCHDOGS_SOURCES src/fast_sync_switch.cpp)
-endif()
 
 if(WIN32)
     add_executable(watchdogs WIN32 ${WATCHDOGS_SOURCES})
@@ -89,10 +86,6 @@ if(REXGLUE_PLATFORM_SWITCH)
                     PROPERTIES COMPILE_OPTIONS "-fno-lto;-fno-omit-frame-pointer")
             endif()
         endforeach()
-        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/fast_sync_switch.cpp")
-            set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/src/fast_sync_switch.cpp"
-                PROPERTIES COMPILE_OPTIONS "-fno-lto;-fno-omit-frame-pointer")
-        endif()
         target_link_options(watchdogs PRIVATE
             -flto=${WATCHDOGS_SWITCH_LTO_JOBS}
             -flto-partition=balanced
@@ -100,16 +93,6 @@ if(REXGLUE_PLATFORM_SWITCH)
             -fno-strict-aliasing
         )
     endif()
-    target_link_options(watchdogs PRIVATE
-        -Wl,--wrap=__imp__NtCreateEvent
-        -Wl,--wrap=__imp__NtCreateSemaphore
-        -Wl,--wrap=__imp__NtSetEvent
-        -Wl,--wrap=__imp__NtClearEvent
-        -Wl,--wrap=__imp__NtReleaseSemaphore
-        -Wl,--wrap=__imp__NtWaitForSingleObjectEx
-        -Wl,--wrap=__imp__NtWaitForMultipleObjectsEx
-        -Wl,--wrap=__imp__NtClose
-    )
     target_compile_definitions(rexcore PRIVATE REX_SWITCH_FALLBACK_EXE="/switch/watchdogs-nx/watchdogs.nro")
     target_compile_definitions(rexglue_switch_startup PRIVATE REX_SWITCH_CONFIG_BASENAME="watchdogs.toml")
     rexglue_switch_add_nro(watchdogs NAME "Watch Dogs" AUTHOR "itsv1eds" VERSION "0.0.2" ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
