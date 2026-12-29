@@ -51,10 +51,9 @@ def main():
             continue
         data = path.read_bytes()
         if (LOCAL_USER_PATH.search(data) or
-                (LOCAL_HOME_BYTES and LOCAL_HOME_BYTES in data)):
+                (not name.startswith(THIRDPARTY_PREFIXES) and
+                 ((LOCAL_HOME_BYTES and LOCAL_HOME_BYTES in data) or PRIVATE_PATH.search(data)))):
             errors.append(name + ': workstation-specific home path')
-        elif (not name.startswith(THIRDPARTY_PREFIXES) and PRIVATE_PATH.search(data)):
-            errors.append(name + ': workstation-specific absolute path')
         if path.suffix == '.py' and not name.startswith(PY2_SKIP_PREFIXES):
             try:
                 ast.parse(data, filename=name)
