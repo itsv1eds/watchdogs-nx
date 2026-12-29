@@ -1,0 +1,38 @@
+# Watch Dogs (Title ID 555308B7, Title Update 4, 0.0.4.6, XDK 2.0.21256.16384) - ReXGlue codegen configuration.
+# Keeps internal target/project name "renut" so CMake, post-codegen passes and Renut glue work seamlessly.
+
+includes = [
+"config/renut_funcs.toml",
+"config/renut_hooks.toml",
+"overrides.toml",
+]
+
+# Safe optimised codegen keys (no per-game register-diet audit needed):
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+fcti_inline = true
+dcbt_prefetch = true
+rotate_word_shifts = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = true
+fp_copy_pairs = true
+fp_copy_forwarding = true
+div_inline = true
+fp_moves_modeless = true
+
+# Register-diet keys: kept OFF for Watch Dogs until audited on codegen:
+# non_volatile_as_local = true
+# elide_lr_stores = true
+# non_argument_as_local = true
+
+project_name = "renut"
+file_path = "assets/game.xex"
+out_directory_path = "generated"
+
+[functions]

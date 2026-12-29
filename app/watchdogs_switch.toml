@@ -1,0 +1,187 @@
+# Watch Dogs for Nintendo Switch: player options (watchdogs_nx.toml).
+# Delete this file to regenerate defaults at next launch.
+
+# Profile: "default" (normal) or "safe" (disables aggressive optimizations, caches, SMAA, profiler overlay)
+profile = "default"
+language = "English"
+
+# Display & Resolution: 720 is the game's own size (it draws 1152x648). 540 helps where the GPU is the limit, as at stock clocks.
+renut_resolution = "720p"
+banjo_renut_dynamic_resolution = false
+banjo_renut_dynamic_resolution_handheld = false
+banjo_renut_render_height_handheld = 540
+banjo_renut_dynamic_resolution_docked = false
+banjo_renut_render_height_docked = 720
+banjo_renut_smaa_after_ps = ""
+asura_renut_scale_without_composite_list = true
+watchdogs_renut_keep_720p_ui = true
+banjo_renut_scale_by_pitch = true
+renut_vsync = false
+
+# Anti-aliasing: SMAA off by default on Switch, MSAA 1 (off), 2, or 4
+banjo_renut_smaa = false
+msaa_level = 1
+
+# Frame rate cap: "Game" (game's presentation interval), "Off" (uncapped), or "30"
+frame_cap = "30"
+
+# Controls (Hold PLUS + MINUS for Settings / Debug / Achievements menu)
+# Face buttons by position, as on an Xbox pad (bottom = A). false = Switch letters.
+input_xbox_layout = false
+input_rumble = true
+input_menu_combo = "PLUS+MINUS"
+asura_input_menu_combo_whole_hidden = true
+
+# Diagnostics & logging: logs/renut_NNN.log, and logs/rex/banjo_profiler.log when the game stands still for 8 seconds: what a
+# report of a bug needs. log_level = "off" and banjo_stall_watch_seconds = 0 turn them off.
+banjo_show_fps = true
+banjo_show_profiler = false
+banjo_renut_diag_gpu_shaders = false
+sasrt_deko3d_diag_barriers = false
+renut_gpu_profile = 0.0
+banjo_deko3d_log_misses = false
+banjo_renut_draw_counts = false
+log_level = "info"
+log_file_writer = true
+banjo_stall_watch_seconds = 8
+banjo_stall_watch_waits = true
+switch_profile_stacks = false
+switch_profile_stacks_ms = 20
+switch_perf_count_calls = false
+deadpool_switch_profiler_counters = false
+# Set > 0 (e.g. 120) to auto-capture 1 full GPU diag frame N seconds after boot
+s4ep2_capture_auto_s = 0
+
+# Switch stability, pipelining & memory reserve tuning
+rr6_frames_ahead = 2
+banjo_late_input = false
+banjo_system_core = 1
+banjo_system_core_xma = true
+banjo_system_core_compiles = false
+system_core_duty_cap_pct = 0
+sasrt_compile_threads_core = 2
+banjo_system_core_uam = false
+banjo_prewarm_threads = 1
+banjo_deko3d_background_compile_share = 20
+switch_yield_backoff_us = 50
+switch_yield_spin = 0
+# The game's loops that wait for another thread by reading memory alone rest between two looks, and threads that hold every core while
+# no frame comes are set aside for a moment: without these the game could stand still until HOME was pressed (2026-12-25).
+switch_poll_spin_us = 20
+switch_poll_rest_us = 25
+switch_core_relief_ms = 100
+banjo_deko3d_uam_pressure = false
+dmc_deko3d_uam_shared_barrier = false
+dmc_deko3d_uam_uniform_phi = false
+dmc_deko3d_uam_rescue_40 = false
+banjo_gpu_bool_spec = false
+asura_switch_ui_thread_off_core0 = true
+blur_renut_ring_cleaner_priority = 45
+switch_thread_priorities = "Main XThread=0x2F,@839C48F0=0x2F,@839C4950=0x2F,Dare::AudioRend=0x30,Dare::XAudio2Vo=0x32,@83955598=0x30"
+switch_thread_cores = "Main XThread=0x1,Dare::CommandEx=0x4,@839C48F0=0xE@3,@839C4950=0xE@3,@83955598=0xF@2,rnbg ring cleaner=0xE@2"
+audio_xma_in_worker = 3
+audio_maxqframes = 16
+audio_switch_frames_in_queue = 16
+audio_switch_pump_pairs = true
+banjo_xma_frame_cache_mb = 32
+masseffect_io_ranges_mb = 96
+masseffect_io_ranges_min_kb = 1
+rex_io_ranges_auto_off_mb = 0
+rex_io_ahead_kb = 256
+audio_xma_kick_wake_idle_only = true
+audio_xma_kick_without_lock = true
+kernel_handle_lookup_striped = true
+kernel_critsec_direct_futex = true
+kernel_critsec_spin = 48
+thread_semaphore_address_wait = true
+clock_no_scaling = true
+banjo_code_blocks = false
+ssasr_gpu_vfetch_layout = false
+ssasr_gpu_vfetch_index = false
+ssasr_gpu_round_urgent = false
+watchdogs_renut_prebuild_cached_only = true
+watchdogs_gpu_fetch_urgent = false
+banjo_renut_stream_redeem = true
+renut_fetch_lead_bytes = false
+banjo_deko3d_command_stage_poll_us = 200
+ssasr_gpu_preshader = true
+ssasr_gpu_preshader_rcp = true
+sasrt_gpu_skip_inert_draws = true
+renut_push_constants_skip_compare = true
+banjo_renut_shared_dedupe = true
+banjo_renut_tags_check = 0
+sasrt_region_cpu_reserve_mb = 128
+banjo_renut_textures_reserve_mb = 128
+sasrt_memory_low_mb = 160
+sasrt_memory_critical_mb = 120
+sasrt_memory_cpu_low_mb = 80
+sasrt_memory_cpu_critical_mb = 56
+banjo_deko3d_heap_short_mb = 48
+banjo_renut_stream_cache_mb = 192
+renut_deko3d_image_pool_mb = 64
+banjo_deko3d_image_chunk_mb = 16
+blur_renut_image_spare_chunk = true
+sasrt_target_block_cache_mb = 64
+banjo_renut_keep_gpu_written = true
+watchdogs_evict_gpu_cold_frames = 0
+watchdogs_texture_cache_cap_mb = 384
+banjo_renut_texture_park = false
+banjo_renut_whole_max_copy_mb = 4
+banjo_deko3d_compile_recheck = true
+sasrt_gpu_tiled_cache = false
+watchdogs_renut_depth_backup_copy = true
+gears_fused_fp10_resolve = true
+banjo_renut_all_surface_headers = true
+renut_occlusion_real = true
+watchdogs_renut_spec_cached_sync = true
+watchdogs_renut_srgb_spec_async = true
+watchdogs_deko3d_direct_cache_read = true
+watchdogs_deko3d_upload_no_full_barrier = true
+watchdogs_deko3d_preamble_uploads = true
+asura_deko3d_vtx_state_dedupe = true
+asura_renut_clear_binds_cleared_only = true
+ssasr_handover_pingpong = false
+watchdogs_color_handover_pingpong = true
+sasrt_gpu_lazy_depth_resolve = false
+watchdogs_gpu_wave9_shaders = true
+blur_small_alloc_mb = 24
+banjo_renut_anisotropy_cap = 4
+watchdogs_aniso = 4
+watchdogs_shadow_cull_alpha = false
+watchdogs_shadow_cull_max_verts = 0
+watchdogs_cubemap_cull_max_verts = 0
+watchdogs_renut_cube_resolve_mips = true
+asura_renut_stacked_resolve_alias = true
+asura_renut_clear_aliases_32bpp = true
+watchdogs_perf_preset = "auto"
+watchdogs_trim_far_traffic = true
+watchdogs_disable_paraboloid_reflections = true
+watchdogs_disable_depth_prepass = true
+watchdogs_spots_cast_shadows = false
+ssasr_oob_triangles = false
+banjo_renut_heap_walk_every = 0
+
+# Watch Dogs NX tuned overrides (must stay above TOML tables so cvar loader reads them at top level)
+rex_io_ahead_index = true
+rex_io_ahead_whole_mb = 0
+renut_wd_dof_coc_epsilon = true
+banjo_renut_store_cards = true
+watchdogs_keep_stfs = true
+
+[input_p1]
+a = ""
+b = ""
+x = ""
+y = ""
+lb = ""
+rb = ""
+lt = ""
+rt = ""
+start = ""
+back = ""
+ls = ""
+rs = ""
+up = ""
+down = ""
+left = ""
+right = ""

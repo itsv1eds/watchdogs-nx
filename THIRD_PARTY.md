@@ -8,6 +8,12 @@
 - Separate stable test emulator: [official Ryujinx 1.3.3 release](https://git.ryujinx.app/projects/Ryubing/releases/tag/1.3.3). Binaries and the isolated profile remain under ignored `out/emulator/`.
 - Game data, decrypted images and generated C++ remain local in ignored directories. They are not repository source assets.
 
+## Unified architecture provenance (2026-12-29)
+
+- **[makaka393/watchdogs-nx](https://github.com/makaka393/watchdogs-nx)** (`88a8d17f`, GPL-3.0): unified self-contained `sdk/` + `app/` + `tools/` + `shaders/` base, `poll_turns.py`, `stall_watch_switch.cpp`, `watchdogs_thunks.cpp`, `watchdogs_wave38_natives.cpp`, `.fat`-indexed `read_ahead.cpp`, `wd_fields.inc`, and 67-pass `deko3d_glsl_opt.py`.
+- **[ChanseyIsTheBest/renut_nx_ultimate_base](https://github.com/ChanseyIsTheBest/renut_nx_ultimate_base)** (`9c895ec8`, GPL-3.0): cherry-picked Switch stability fixes — Port 774 (`CommandBlockSlack = 256`), Port 960 (`RexGmIsCommitted` first-touch commit), Port 1012 (`StoreIoStatus`), Port 1093 (uncached `Deko3DQueryPool`), and Port 1110 (`WindowFormatLeftUnset` on FW 23.0.1).
+- Local Watch Dogs TU4 customizations preserved: corrected `kGuestTrafficConfigGlobalVa` (`0x84121ED8`), non-destructive in-place STFS DLC mounting (`dlc_install.cpp` + Switch `dlc/` excluded from `watchdogs_startup_overlay.cpp`), `renut_wd_dof_coc_epsilon` on built-in and installed tables, `perWarpScratchMemorySize = 256 KiB` + `>256 KiB` runtime `uam` guard, optional `REX_HAS_OPUS` guard, and power-of-2 OOM log rate-limiting.
+
 ## Additional references and license boundaries
 
 - [FC4-NX](https://github.com/Steammaker212/FC4-NX), revision `e0ec632b4ad3d90ca1a65bf918b6f28888542c3b`: the focused `BaseHeap::AllocRange` ceiling fix, guest shader registration observer model, and Disrupt/Dunia renderer fixes (`scale_by_pitch`, `resolve_7e3_bits`, page-keyed resolve slots). Its SDK code retains BSD-3-Clause; the port repository is GPL-3.0.

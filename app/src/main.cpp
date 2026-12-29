@@ -1,28 +1,18 @@
-// watchdogs - ReXGlue Recompiled Project
 
-#include "generated/game/watchdogs_init.h"
+// renut - ReXGlue Recompiled Project
+//
+// This file is yours to edit. 'rexglue migrate' will NOT overwrite it.
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/ppc.h>
+#include "generated/renut_init.h"
 
-#include "watchdogs_app.h"
+#include "renut_app.h"
 
-REXCVAR_DEFINE_BOOL(watchdogs_unlock_fps, true, "WatchDogs/Performance",
-                    "Bypass Watch Dogs' 30 FPS guest busy-yield frame limiter so menus and light scenes run up to 60 FPS");
+// Port 395 (Gears-NX, StevensND/Gears-NX 1.0.0, GPL-3.0; 2026-11-27): the handheld GPU profile's request and check
+// (RexSwitchApmApply: its StillMemoryDuring poll, about 1.5 s) on a thread of its own, joined at OnShutdown
+// (std::thread::detach throws ENOSYS on the Switch), so the start no longer waits for it before making the window.
+REXCVAR_DEFINE_BOOL(switch_apm_on_thread, true, "Switch",
+                    "The handheld GPU profile's request and check on a thread of its own, so the start does not wait "
+                    "about 1.5 s for it (Gears-NX). false: on the start's own thread, as before")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
-// sub_824219F8 (TU4 0.0.4.2; base 0.0.0.2 was sub_824019F0) spins in NtYieldExecution until
-// (now - *(u64*)(r3 + 208)) >= 1/30 s when *(u8*)(r3 + 8) == 0,
-// then immediately overwrites *(u64*)(r3 + 208) = now before running variable-dt frame logic.
-// Zeroing *(u64*)(r3 + 208) on entry skips the 33.3 ms busy-yield cap without altering multi-threaded dispatch or simulation dt.
-REX_EXTERN(__imp__sub_824219F8);
-REX_HOOK_RAW(sub_824219F8) {
-  if (REXCVAR_GET(watchdogs_unlock_fps) && ctx.r3.u32 != 0 && REX_LOAD_U8(ctx.r3.u32 + 8) == 0) {
-    REX_STORE_U64(ctx.r3.u32 + 208, 0);
-  }
-  __imp__sub_824219F8(ctx, base);
-}
-
-void renutSetPresentationInterval(uint32_t) {}
-
-REX_DEFINE_APP(watchdogs, WatchdogsApp::Create)
+REX_DEFINE_APP(renut, RenutApp::Create)

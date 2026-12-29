@@ -1,21 +1,23 @@
 # Development status
 
-Last reviewed: **2026-12-14**. Hardware evidence below comes from physical Nintendo Switch testing.
+Last reviewed: **2026-12-29** (`v1.0.0`).
 
 ## Summary
 
 | Area | Status | Notes |
 | --- | --- | --- |
-| Target executable | **TU4 `0.0.4.2`** (`Media ID 714CDC0C`) | Upgraded from base `0.0.0.2` using `VibePorter/Blume` overrides + `wd-s3` codegen (`0` unresolved, `289` D3D hooks) |
-| 3D rendering | **Verified on Switch** (Runs 035–038) | Full color lighting, shadows, reflections, SSAO (`R8 ↔ RGBA8` GPU aliasing), cloth/skinning barrier fix (`banjo_deko3d_vertex_texture_barrier`), and DoF sharpness fix (`renut_wd_dof_coc_epsilon`) |
-| Performance | **60 FPS menus / ~19 FPS 3D** (Run 038) | ZSTD v2 cache (`17.2 MB`, `11,544` variants) cut `uam` blocking stalls from `138.5 s` to `0.92 s`; Run 039/040 adds `wd-s3` codegen, suffix fetch cache, and `renut_batched_uploads` |
-| Audio & saves | **Verified on Switch** | XMA2/Dare audio and SD save/load working |
-| DLC (in-place STFS) | **Verified on Switch** (Run 037) | All 5 Xbox 360 DLC packages mount read-only from `dlc/` without unpacking; TU4 (`0.0.4.2`) unlocks **Bad Blood** alongside Access Granted Pack & Conspiracy! |
+| Architecture | **Unified self-contained tree** | `sdk/`, `app/`, `tools/`, `shaders/` based on `makaka393/watchdogs-nx` (`88a8d17f`) + `renut_nx_ultimate_base` (`9c895ec8`) Ports 774/960/1012/1093/1110 |
+| Target executable | **TU4 `0.0.4.2`** (`555308B7`, Media ID `714CDC0C`) | Fresh codegen + 89-step `post_codegen.py` (`poll_turns`, `store_cards`, `card_groups`, 417 localized hot/bulk functions) + `check_hook_calls.py --fix` (`599/599` hooks) |
+| Shaders | **Built & hardware-verified** | 13,964 GLSL shaders embedded in `.rodata` + **`19,012`-record** BDKC v2 ZSTD dict `deko3d_shaders.bin` (`44.8 MiB`) + verified `.idx` (`297 KiB`), loaded in **`50 ms`** |
+| Switch build | **Verified on physical Switch (`v1.0.0`)** | 11-min continuous gameplay: **`27.63 FPS` median** (`26.74` mean, sustained **`27–29.4 FPS`**), render thread `11.16 ms/frame`, GPU `26.18 ms/frame`, **0 crashes**, **0 OOM** |
+| DLC (in-place STFS) | **Verified on physical Switch** | All **5 DLC packages** registered & mounted read-only from `dlc/` (`0 B` unpacked); `watchdogs_keep_stfs = true` and Switch `dlc/` paths removed from `watchdogs_startup_overlay.cpp` |
+| Audio & streaming | **Verified on physical Switch** | XMA2/Dare audio, `.fat`-indexed read-ahead (`rex_io_ahead_kb = 256`, `rex_io_ahead_whole_mb = 0`), optional `REX_HAS_OPUS` |
 
-## Recent milestones
+## Hardware verification notes (`v1.0.0`)
 
-- **Run 040 (2026-12-14, staged):** Migrated to **Title Update 4 (`game.xex 0.0.4.2`)** with `VibePorter/Blume`'s audited `wd-s3` codegen (`cr`/`ctr`/`xer`/`non_volatile` locals, `elide_lr_stores`, modeless FP, inline divides/conversions), `store_cards`, automatic `update/` mounting for TU4 `patch.dat`/`patch.fat`, and `sub_824219F8` 60 FPS unlock.
-- **Run 039 (2026-12-13):** Ported three `VibePorter/Blume` renderer upgrades — suffix-reusing vertex fetch cache keyed by `(end, start % 16)`, `renut_batched_uploads` companion command lists, and `renut_wd_dof_coc_epsilon` DoF sharpness fix.
-- **Run 038 (2026-12-10, hardware-verified):** ZSTD v2 dictionary-compressed DKSH cache (`98.7 MB → 17.2 MB`, `397 ms` load) + Horizon spinlock starvation fix (`sleeping-dogs-nx v1.0.6`). Cut `uam: BLOCKING` stalls from `120` (`138.5 s`) down to `7` (`0.92 s`) and raised gameplay to `~19 FPS`.
-- **Run 037 (2026-12-09, hardware-verified):** Added in-place STFS DLC mounting (`F3NX`), `banjo_deko3d_vertex_texture_barrier` (fixed diagonal cloth/skinning streaks), unlocked DKSH cache I/O, and post-present housekeeping.
-- **Runs 031–036 (2026-12-08, hardware-verified):** Fixed black 3D world lighting via bidirectional `R8 ↔ RGBA8` GPU SSAO aliasing, `AlphaBackedFmt8` swizzle, and `F3NX` `TwoComponent` / `DXT3A` / `Fmt16*_Expand` backports.
+- Measured over 66 × 10 s windows (~11 minutes) on physical Nintendo Switch (handheld mode, `renut_001.log`, `banjo_profiler.log`, `deko3d.log`):
+  - `FPS`: min `19.89`, median **`27.63`**, mean **`26.74`**, max **`29.38`** (locked to 30).
+  - Frame times: render thread median `11.16 ms`, GPU median `26.18 ms`.
+  - Stability: `0` crashes, `0` OOM, `switch_core_relief_ms = 100` recovered stalls cleanly (~`53 ms`).
+  - DoF CoC fix (`0.001 → 0.03`): applied to `6/6` shaders.
+- After the run, **+2,295** newly discovered variants from `pipeline_list.bin` (`8,095` pipelines) and `deko3d.log` were precompiled on host and merged into `deko3d_shaders.bin` (`16,717 → 19,012` records), including 4 of the 7 oversized (`>256 KiB` GLSL) vertex shaders (`vs_F12A5409070A1AC0`, `vs_3BE66DAE981A73BB`, `vs_7EB2D923FBE49444`, `vs_08C69BAFAE10908B`). The 3 remaining base shaders (`d68120104ca9b720`, `822bfea5140561e6`, `868c7337e890de87`) hit the 300 s host `uam` timeout and remain safely skipped by the runtime `>256 KiB` OOM guard on Switch.

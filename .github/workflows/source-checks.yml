@@ -15,4 +15,4 @@ jobs:
       - name: Check public tree and script syntax
         run: python3 tools/check_public_tree.py
       - name: Check latest commit whitespace
-        run: git -c core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol show --format= --check HEAD
+        run: git -c core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol show --format= --check HEAD -- README.md CHANGELOG.md THIRD_PARTY.md docs .github

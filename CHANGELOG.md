@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.0 — 2026-12-29
+
+First stable, hardware-verified release of the unified self-contained port (`sdk/`, `app/`, `tools/`, `shaders/`), built after joint Codex audit of `makaka393/watchdogs-nx`, `renut_nx_ultimate_base`, and recent SwitchPorts:
+
+- **Physical Switch verification (11-minute continuous run, handheld):** **27.63 FPS median** (`26.74 FPS` mean, sustained **`27–29.4 FPS`** capped at 30), render thread **`11.16 ms/frame`**, GPU **`26.18 ms/frame`**, **0 crashes**, **0 OOM**, `50 ms` DKSH index load, all **5 DLCs** mounted in-place (`0 B` unpacked), DoF CoC fix applied (`6/6` shaders).
+- **Updated BDKC v2 shader cache (`19,012` records, `44.8 MiB`):** Precompiled **+2,295** additional variants from the v1.0.0 hardware `pipeline_list.bin` (`8,095` pipelines) and `deko3d.log`, including 4 of the 7 oversized (`>256 KiB` GLSL) vertex shaders (`vs_F12A5409070A1AC0`, `vs_3BE66DAE981A73BB`, `vs_7EB2D923FBE49444`, `vs_08C69BAFAE10908B`). *(3 base shaders + 2 extra huge variants hit the 300 s host `uam` timeout and stay safely guarded on Switch.)*
+- **Horizon OS spin-wait & stall relief:** Added `poll_turns.py` (23 guest spin loops / 38 back-edges), `watchdogs_wave38_natives.cpp` (`JobRingPop`), `switch_poll_spin_us = 20`, `switch_poll_rest_us = 25`, and `switch_core_relief_ms = 100` (`stall_watch_switch.cpp` `Relieve()`).
+- **Switch memory & kernel stability ports:** Cherry-picked `renut_nx_ultimate_base` **Port 960** (`RexGmIsCommitted` first-touch commit), **Port 774** (`CommandBlockSlack = 256`), **Port 1012** (`StoreIoStatus` release barrier), **Port 1093** (uncached `Deko3DQueryPool`), and **Port 1110** (`WindowFormatLeftUnset` FW 23.0.1 dock/undock crash fix).
+- **TU4 & custom fixes preserved:** Fixed stale `kGuestTrafficConfigGlobalVa` (`0x84110C4C → 0x84121ED8`), fixed startup log version label (`0.0.4.2`), restored `renut_wd_dof_coc_epsilon` on both built-in and installed shader tables, restored `perWarpScratchMemorySize = 256 KiB` + `>256 KiB` `uam` guard, optional `REX_HAS_OPUS` guard, and OOM log rate-limiting.
+- **Non-destructive in-place STFS DLC & TOML audit fixes:** Removed Switch `dlc/` paths from `watchdogs_startup_overlay.cpp`, guarded `CleanupLegacyTuFiles` with `!keep_stfs`, moved tuned overrides above `[input_p1]` in `app/watchdogs_switch.toml`, added explicit `watchdogs_keep_stfs = true`, and dropped ineffective `startup_card` / `thread_mutant_acquire_fast` keys.
+- **Fresh 89-step codegen & PGO+LTO Switch build:** Regenerated TU4 codegen with `store_cards`/`card_groups` (1,276 groups) and 417 localized hot/bulk functions; 13,964 optimized GLSL shaders embedded in `.rodata`; built with `devkitA64` GCC 16.1.0, `BANJO_PGO=use` (878 `.gcda`), `BANJO_SWITCH_LTO=ON` (8 jobs), and `check_hook_calls.py --fix` (`599/599` hooks verified, 21 direct calls rewritten).
+
 ## Unreleased — 2026-12-14 (Run 040)
 
 Migration to **Title Update 4 (`game.xex 0.0.4.2`, Media ID `714CDC0C`)** & `wd-s3` codegen (credit [VibePorter/Blume](https://github.com/VibePorter/Blume)):

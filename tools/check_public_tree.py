@@ -6,21 +6,41 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-FORBIDDEN_DIRECTORIES = ('vendor/', 'out/', 'staging/', 'app/generated/', 'app/assets/')
+FORBIDDEN_DIRECTORIES = (
+    'vendor/',
+    'out/',
+    'app/out/',
+    'sdk/out/',
+    'pgo/',
+    'pgo-inplace/',
+    'staging/',
+    'app/generated/',
+    'app/assets/',
+)
 FORBIDDEN_EXTENSIONS = {
     '.xex', '.xexp', '.iso', '.xci', '.nsp', '.nca', '.nacp', '.nro', '.elf',
     '.bin', '.dat', '.fat', '.keys', '.key', '.pem', '.p12', '.pfx',
     '.o', '.obj', '.a', '.so', '.dylib', '.dll', '.log',
 }
 PRIVATE_PATH = re.compile(rb'/Users/[A-Za-z0-9_.-]+/')
+LOCAL_HOME_BYTES = str(Path.home()).encode()
+LOCAL_USER_PATH = re.compile(rb'/Users/' + re.escape(Path.home().name.encode()) + rb'/')
+THIRDPARTY_PREFIXES = ('sdk/thirdparty/', 'app/thirdparty/')
+PY2_SKIP_PREFIXES = ('sdk/thirdparty/FFmpeg/tools/',)
 
 
 def main():
-    result = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, check=True, capture_output=True)
-    names = [name.decode() for name in result.stdout.split(b'\0') if name]
+    check_all = '--all' in sys.argv[1:]
+    cmd = ['git', 'ls-files', '-z']
+    if check_all:
+        cmd = ['git', 'ls-files', '--cached', '--others', '--exclude-standard', '-z']
+    result = subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True)
+    names = sorted({name.decode() for name in result.stdout.split(b'\0') if name})
     errors = []
     for name in names:
         path = ROOT / name
+        if check_all and not path.exists():
+            continue
         if (name.startswith(FORBIDDEN_DIRECTORIES) or name == 'app/assets' or
                 path.suffix.lower() in FORBIDDEN_EXTENSIONS or path.name == '.DS_Store' or
                 re.search(r'_recomp\.\d+\.cpp$', path.name)):
@@ -30,9 +50,12 @@ def main():
             errors.append(name + ': tracked file is missing or not a regular file')
             continue
         data = path.read_bytes()
-        if PRIVATE_PATH.search(data):
+        if (LOCAL_USER_PATH.search(data) or
+                (LOCAL_HOME_BYTES and LOCAL_HOME_BYTES in data)):
+            errors.append(name + ': workstation-specific home path')
+        elif (not name.startswith(THIRDPARTY_PREFIXES) and PRIVATE_PATH.search(data)):
             errors.append(name + ': workstation-specific absolute path')
-        if path.suffix == '.py':
+        if path.suffix == '.py' and not name.startswith(PY2_SKIP_PREFIXES):
             try:
                 ast.parse(data, filename=name)
             except SyntaxError as error:
@@ -44,7 +67,8 @@ def main():
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         raise SystemExit(1)
-    print(f'Checked {len(names)} tracked source files; no local artifacts or syntax errors found')
+    mode = 'tracked + untracked' if check_all else 'tracked'
+    print(f'Checked {len(names)} {mode} source files; no local artifacts or syntax errors found')
 
 
 if __name__ == '__main__':

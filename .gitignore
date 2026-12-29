@@ -1,9 +1,15 @@
 /vendor/
 /out/
+/app/out/
+/sdk/out/
+/pgo/
+/pgo-inplace/
 /app/assets
 /app/generated/
 /app/build*/
 /staging/
+*.gcda
+*.gcov
 __pycache__/
 *.pyc
 .DS_Store

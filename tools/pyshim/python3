@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$HERE/../.." && pwd)"
+PY="/opt/homebrew/bin/python3"
+[ -x "$PY" ] || PY="$(command -v python3)"
+export PYTHONPATH="$HERE:$ROOT/out/pydeps${PYTHONPATH:+:$PYTHONPATH}"
+exec "$PY" "$@"

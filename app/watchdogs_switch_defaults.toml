@@ -1,0 +1,199 @@
+# Watch Dogs for Nintendo Switch: fixed settings compiled into the NRO.
+# Applied before watchdogs_nx.toml, which holds the player's options.
+renut_gpu_backend = "deko3d"
+banjo_renderer = "renut"
+gpu_plugin = ""
+masseffect_renderer_native = false
+gpu_allow_invalid_fetch_constants = true
+kernel_scatter_read_offset_zero = true
+license_mask = 1
+readback_memexport = false
+readback_memexport_fast = false
+msaa_level = 1
+banjo_renut_smaa = false
+renut_vsync = false
+renut_resolution = "720p"
+banjo_renut_dynamic_resolution = false
+banjo_renut_dynamic_resolution_handheld = false
+banjo_renut_render_height_handheld = 540
+banjo_renut_dynamic_resolution_docked = false
+banjo_renut_render_height_docked = 720
+banjo_renut_smaa_after_ps = ""
+asura_renut_scale_without_composite_list = true
+watchdogs_renut_keep_720p_ui = true
+banjo_renut_scale_by_pitch = true
+input_xbox_layout = false
+renut_post_process_precision = "Game"
+log_level = "info"
+log_file_writer = true
+switch_software_keyboard = true
+banjo_show_profiler = false
+banjo_show_fps = true
+banjo_code_blocks = false
+banjo_cpu_enhancements = true
+banjo_noncpu_enhancements = true
+banjo_gpu_boost = true
+input_menu_combo = "PLUS+MINUS"
+asura_input_menu_combo_whole_hidden = true
+
+# Threading, XMA audio, kernel locks & background shader compile tuning
+sasrt_compile_threads_core = 2
+banjo_system_core_uam = false
+banjo_system_core_compiles = false
+banjo_prewarm_threads = 1
+ssasr_gpu_vfetch_layout = false
+ssasr_gpu_vfetch_index = false
+ssasr_gpu_round_urgent = false
+watchdogs_renut_prebuild_cached_only = true
+watchdogs_gpu_fetch_urgent = false
+banjo_deko3d_async_variants = true
+banjo_deko3d_fast_first_compile = true
+banjo_deko3d_background_compile_share = 20
+banjo_deko3d_uam_pressure = false
+dmc_deko3d_uam_shared_barrier = false
+dmc_deko3d_uam_uniform_phi = false
+dmc_deko3d_uam_rescue_40 = false
+banjo_gpu_bool_spec = false
+asura_switch_ui_thread_off_core0 = true
+blur_renut_ring_cleaner_priority = 45
+banjo_system_core = 1
+banjo_system_core_xma = true
+system_core_duty_cap_pct = 0
+switch_thread_priorities = "Main XThread=0x2F,@839C48F0=0x2F,@839C4950=0x2F,Dare::AudioRend=0x30,Dare::XAudio2Vo=0x32,@83955598=0x30"
+switch_thread_cores = "Main XThread=0x1,Dare::CommandEx=0x4,@839C48F0=0xE@3,@839C4950=0xE@3,@83955598=0xF@2,rnbg ring cleaner=0xE@2"
+audio_xma_in_worker = 3
+audio_maxqframes = 16
+audio_switch_frames_in_queue = 16
+audio_switch_pump_pairs = true
+audio_xma_kick_wake_idle_only = true
+audio_xma_kick_without_lock = true
+kernel_handle_lookup_striped = true
+kernel_critsec_direct_futex = true
+kernel_critsec_spin = 48
+thread_semaphore_address_wait = true
+clock_no_scaling = true
+banjo_late_input = false
+banjo_renut_stream_redeem = false
+renut_fetch_lead_bytes = false
+banjo_renut_tags_check = 0
+banjo_deko3d_command_stage_poll_us = 200
+ssasr_gpu_preshader = true
+ssasr_gpu_preshader_rcp = true
+sasrt_gpu_skip_inert_draws = true
+renut_push_constants_skip_compare = false
+banjo_renut_shared_dedupe = false
+switch_yield_backoff_us = 50
+switch_yield_spin = 0
+# The game's loops that wait for another thread by reading memory alone rest between two looks, and threads that hold every core while
+# no frame comes are set aside for a moment: without these the game could stand still until HOME was pressed (2026-12-25).
+switch_poll_spin_us = 20
+switch_poll_rest_us = 25
+switch_core_relief_ms = 100
+
+# Lightened active Switch profiling & diagnostics (toggle profiler overlay in PLUS+MINUS Debug tab; L3+R3 = frame capture)
+switch_profile_stacks = false
+switch_profile_stacks_ms = 10
+switch_perf_count_calls = false
+deadpool_switch_profiler_counters = false
+renut_gpu_profile = 0.0
+renut_gpu_profile_counters = false
+banjo_renut_diag_gpu_shaders = false
+sasrt_deko3d_diag_barriers = false
+banjo_deko3d_log_misses = false
+banjo_renut_draw_counts = false
+banjo_deko3d_variant_log = false
+banjo_cpu_profiler = false
+banjo_slow_frame_profile_ms = 150
+banjo_stall_watch_seconds = 3
+
+# On-demand full GPU frame diag capture (press L3 + R3 together -> captures/ next to NRO)
+s4ep2_frame_capture = true
+s4ep2_capture_combo = true
+s4ep2_capture_auto_s = 0
+
+# Switch memory budget & open-world CPU/GPU balance (prevents Windy City OOM & upload-ring reclaim thrashing)
+banjo_renut_memory_policy = true
+sasrt_region_cpu_reserve_mb = 128
+banjo_renut_textures_reserve_mb = 128
+sasrt_memory_governor = true
+sasrt_memory_low_mb = 160
+sasrt_memory_critical_mb = 120
+sasrt_memory_cpu_governor = true
+sasrt_memory_cpu_low_mb = 80
+sasrt_memory_cpu_critical_mb = 56
+sasrt_target_block_cache_mb = 64
+renut_deko3d_image_pool_mb = 64
+banjo_deko3d_image_chunk_mb = 16
+banjo_deko3d_heap_short_mb = 48
+blur_renut_image_spare_chunk = true
+banjo_renut_stream_cache_mb = 192
+banjo_renut_upload_trim_frames = 60
+banjo_renut_keep_gpu_written = true
+watchdogs_evict_gpu_cold_frames = 0
+watchdogs_texture_cache_cap_mb = 384
+banjo_renut_texture_park = false
+banjo_renut_whole_max_copy_mb = 4
+banjo_deko3d_compile_recheck = true
+blur_small_alloc_mb = 24
+banjo_xma_frame_cache_mb = 32
+masseffect_io_ranges_mb = 96
+masseffect_io_ranges_min_kb = 1
+rex_io_ranges_auto_off_mb = 0
+rex_io_ahead_kb = 256
+switch_guest_stack_mb = 2
+switch_thread_stack_pool = 1
+heap_used_bitmap = true
+# Maxwell tiled caching disabled: frequent full barriers flush the binner repeatedly on Switch
+sasrt_gpu_tiled_cache = false
+
+# Loading-screen / EDRAM overlap flicker fixes
+blur_renut_wipe_overwritten = true
+banjo_renut_kick_reuse = true
+rr6_frames_ahead = 2
+banjo_deko3d_scanout_handover = false
+
+# Watch Dogs (Disrupt Engine) exact rendering fixes & GPU fast paths
+sasrt_renut_depth_restore = true
+renut_restore_stencil = true
+watchdogs_renut_depth_backup_copy = true
+asura_renut_view_sync_32bpp = true
+asura_renut_clear_aliases_32bpp = true
+asura_renut_stacked_resolve_alias = true
+gears_fused_fp10_resolve = true
+dmc_renut_view_sync_write_seq = true
+watchdogs_renut_fmt8_alias = true
+banjo_renut_all_surface_headers = true
+renut_occlusion_real = true
+
+# Wave 9/10/12 pixel-identical GPU & shader optimizations (UAM_BANJO_FLAGS = 1471)
+watchdogs_renut_spec_cached_sync = true
+watchdogs_deko3d_direct_cache_read = true
+watchdogs_deko3d_upload_no_full_barrier = true
+watchdogs_deko3d_preamble_uploads = true
+asura_deko3d_vtx_state_dedupe = true
+asura_renut_clear_binds_cleared_only = true
+ssasr_handover_pingpong = false
+watchdogs_color_handover_pingpong = true
+sasrt_gpu_lazy_depth_resolve = false
+watchdogs_gpu_wave9_shaders = true
+banjo_renut_anisotropy_cap = 4
+watchdogs_aniso = 4
+watchdogs_shadow_cull_alpha = false
+watchdogs_shadow_cull_max_verts = 0
+watchdogs_cubemap_cull_max_verts = 0
+watchdogs_renut_cube_resolve_mips = true
+watchdogs_perf_preset = "auto"
+watchdogs_trim_far_traffic = true
+watchdogs_disable_paraboloid_reflections = true
+watchdogs_disable_depth_prepass = true
+watchdogs_spots_cast_shadows = false
+ssasr_oob_triangles = false
+banjo_renut_heap_walk_every = 0
+
+# Watch Dogs NX tuned overrides
+rex_io_ahead_index = true
+rex_io_ahead_whole_mb = 0
+frame_cap = "30"
+renut_wd_dof_coc_epsilon = true
+banjo_renut_store_cards = true
+watchdogs_keep_stfs = true
